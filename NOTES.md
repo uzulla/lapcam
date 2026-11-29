@@ -780,6 +780,32 @@ pid は変わらず送信も 1.1 Mbps のまま。ch1 は閉じた後に `encode
 閉じて 0〜380 ms 後に開き直すのを 20 回: 毎回映像が来た (`mutex_main` を取る前の版では 20 回中 1 回、3 秒で
 18 KB しか来なかったが、通知の取りこぼしだったとは確かめていない)。ブラウザでの
 操作と、ファームウェア全体を焼いての起動は未確認。
+## 2026-11 追記: 時計が合った瞬間に配信が 1 回切れる (prudynt パッチ)
+
+配信中に NTP が時計を合わせると、prudynt が再生中の RTSP セッションを閉じ、ffmpeg が終わって再接続する。
+youtube-relay が配信の開始前に時計を待つのは、これを避けるためだった。
+
+### 仕組み (prudynt のソースで確認)
+
+- RTSP サーバは、クライアントから何か受信するたびに `lastActivity = time(nullptr)` を記録し、ループの毎周
+  (`checkSessionTimeouts`) `time(nullptr) - lastActivity > 65` 秒のセッションを閉じる。どちらも壁時計
+- 起動直後の時計はファームウェアのビルド時刻 (`F01datetime`)。そこで始まったセッションは、NTP が時計を今の時刻へ
+  進めた次の周に「ビルドからの日数ぶん無通信」に見えて閉じられる。ループは再生中 10 ms 周期なので、クライアントが
+  次の keepalive で `lastActivity` を更新する間もない
+- 同じファイルの RTCP まわりは `CLOCK_MONOTONIC` を使っていて、壁時計なのはこのタイムアウトだけだった
+
+### 対処 `patches/prudynt-rtsp-timeout-monotonic.diff`
+
+`lastActivity` の記録 2 か所と `checkSessionTimeouts` の現在時刻を `CLOCK_MONOTONIC` の秒にする。
+`package/prudynt-t/0004-rtsp-timeout-monotonic.patch` として Buildroot に当てる (prepare.sh)。ログの間引き、RTCP SR の
+5 秒間隔、Digest 認証の nonce の期限は壁時計のまま (どれもセッションを閉じない)。
+
+確認 (2026-11-29、実機 v2.3.0-14-g280d233、prudynt だけを差し替え): 配信中に `date -s` で時計を 1 時間進める。
+パッチ前は即座に `Closing client session ... playing=1` が出て ffmpeg が終わり (`ffmpeg exited (rc=0)`)、2 秒後に
+再接続した。パッチ後は ffmpeg の pid が変わらず、送信も 1.1〜1.4 Mbps のまま (時計を戻した後も同じ)。
+
+youtube-relay の時計待ちは残してある: このパッチが入っていない prudynt (v2.3.0 までのファームウェア) では今も要る。
+ファームウェア全体を焼いての起動と、起動直後に本物の NTP で時計が飛ぶ場面は未確認。
 
 ## 残タスク
 

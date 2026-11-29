@@ -1,0 +1,59 @@
+diff --git a/src/network/rtsp/RtspServer.cpp b/src/network/rtsp/RtspServer.cpp
+--- a/src/network/rtsp/RtspServer.cpp
++++ b/src/network/rtsp/RtspServer.cpp
+@@ -52,6 +52,16 @@
+ // Realm advertised in Basic and Digest challenges.
+ static constexpr const char kRealm[] = "thingino";
+ 
++// Seconds on a clock that setting the time does not move, for the session
++// idle timeout.  With time() a session that was open when NTP set the clock
++// after boot (from the firmware build time to now) looked idle for that
++// whole step and was closed at once.
++static time_t monotonicSeconds() {
++    struct timespec ts;
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return ts.tv_sec;
++}
++
+ // Hex-encoded random bytes from /dev/urandom (fallback: rand()).
+ static std::string randomHex(size_t bytes) {
+     uint8_t buf[64];
+@@ -632,7 +642,7 @@
+     s->backchannelInterleavedRtp = 0;
+     s->backchannelInterleavedRtcp = 1;
+     s->sessionId[0] = '\0';
+-    s->lastActivity = time(nullptr);
++    s->lastActivity = monotonicSeconds();
+     s->authenticated = false;
+     s->videoRtp = RtpState{};
+     s->audioRtp = RtpState{};
+@@ -913,7 +923,7 @@
+         }
+         return;
+     }
+-    s->lastActivity = time(nullptr);
++    s->lastActivity = monotonicSeconds();
+ 
+     // Append to read buffer
+     if (s->readOff + n >= RTSP_BUF_SIZE) {
+@@ -2738,7 +2748,7 @@
+ // -- Session timeouts -------------------------------------------------------
+ 
+ void RtspServer::checkSessionTimeouts() {
+-    time_t now = time(nullptr);
++    time_t now = monotonicSeconds();
+     constexpr time_t kTimeout = 65; // slightly more than typical RTCP interval
+ 
+     for (size_t i = 0; i < sessions_.size(); i++) {
+diff --git a/src/network/rtsp/RtspSession.hpp b/src/network/rtsp/RtspSession.hpp
+--- a/src/network/rtsp/RtspSession.hpp
++++ b/src/network/rtsp/RtspSession.hpp
+@@ -108,7 +108,7 @@
+     int64_t  lastVideoTsUs = -1;
+     int64_t  lastAudioTsUs = -1;
+ 
+-    time_t lastActivity = 0;
++    time_t lastActivity = 0; // monotonic seconds, not the time of day
+     bool   authenticated = false;
+ 
+     bool hasValidSession() const { return sessionId[0] != '\0'; }
