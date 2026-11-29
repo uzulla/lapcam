@@ -760,12 +760,15 @@ lapcam の MP4 プレビュー (`/api/preview.mp4` → prudynt の `:8080/ch0.mp
 
 ### 対処 `patches/prudynt-stream-clients.diff`
 
-`video_stream` / `audio_stream` に `rtsp_players` と `http_clients` を持たせ、どちらの側も相手の数が 0 の時だけ
-`hasDataCallback` を下ろす。`package/prudynt-t/0003-stream-clients.patch` として Buildroot に当てる (prepare.sh)。
+`video_stream` / `audio_stream` に `rtsp_players` と `http_clients` を持たせ、両方が 0 の時だけ
+`hasDataCallback` を下ろす。数と旗は `clients_lock` を取ってまとめて変える (`update_stream_clients`): fMP4 の
+クライアントは 1 本ずつ別スレッド、RTSP サーバもまた別のスレッドで、ロックなしだと開閉が重なった時に数や旗が
+ずれる。`package/prudynt-t/0003-stream-clients.patch` として Buildroot に当てる (prepare.sh)。
 
 確認 (2026-11-26、実機): 配信中に ch0 の fMP4 を 3 回開閉、2 本を重ねて開閉、ch1 の fMP4 を開閉しても、ffmpeg の
 pid は変わらず送信も 1.1 Mbps のまま。ch1 は閉じた後に `encoder paused (idle)` へ戻る (誰も見ていない時に止まる
-動きは残っている)。逆向き (プレビュー中に RTSP が抜ける) は未確認。
+動きは残っている)。逆向き (プレビュー中に RTSP が抜ける) は未確認。この確認はロックを入れる前の版のもの:
+ロックを入れた版 (レビュー対応) は、変えた 3 ファイルがクロスコンパイルを通ることまでしか見ていない。
 
 ## 残タスク
 
