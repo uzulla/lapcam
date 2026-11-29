@@ -1,0 +1,177 @@
+diff --git a/src/network/HTTPMJPEG.cpp b/src/network/HTTPMJPEG.cpp
+--- a/src/network/HTTPMJPEG.cpp
++++ b/src/network/HTTPMJPEG.cpp
+@@ -283,28 +283,27 @@
+     // instead of replaying stale frames.
+     if (prev == 0 && vs->msgChannel)
+       vs->msgChannel->clear();
+-    vs->hasDataCallback.store(true, std::memory_order_relaxed);
+-    vs->should_grab_frames.notify_one();
++    update_stream_clients(*vs, [](auto &st) { st.http_clients++; });
+   }
+ 
+   if (with_audio && global_audio[0]) {
+-    global_audio[0]->hasDataCallback.store(true, std::memory_order_relaxed);
+-    global_audio[0]->should_grab_frames.notify_one();
++    update_stream_clients(*global_audio[0],
++                          [](auto &st) { st.http_clients++; });
+   }
+ }
+ 
++// With the last client of a stream out its worker stops, so it idles instead
++// of producing into queues that nothing consumes - unless an RTSP session
++// still plays the stream (update_stream_clients() in globals.hpp).
+ void release_stream_client(int vch, bool with_audio) {
+-  int prev = g_stream_clients.fetch_sub(1);
+-  if (prev > 1)
+-    return; // other clients still attached
+-
+-  // Last client out: stop the workers so they idle instead of producing into
+-  // queues that nothing consumes.
+-  g_stream_clients.store(0);
++  // every release follows its acquire (TapGuard), so this never goes below 0
++  g_stream_clients.fetch_sub(1);
+   if (vch >= 0 && vch < NUM_VIDEO_CHANNELS && global_video[vch])
+-    global_video[vch]->hasDataCallback.store(false, std::memory_order_relaxed);
++    update_stream_clients(*global_video[vch],
++                          [](auto &st) { st.http_clients--; });
+   if (with_audio && global_audio[0])
+-    global_audio[0]->hasDataCallback.store(false, std::memory_order_relaxed);
++    update_stream_clients(*global_audio[0],
++                          [](auto &st) { st.http_clients--; });
+ }
+ 
+ // Stream an already-encoded H.264 channel as live fragmented MP4 (fMP4) over
+diff --git a/src/network/rtsp/RtspServer.cpp b/src/network/rtsp/RtspServer.cpp
+--- a/src/network/rtsp/RtspServer.cpp
++++ b/src/network/rtsp/RtspServer.cpp
+@@ -663,6 +663,15 @@
+ 
+ // -- Close ------------------------------------------------------------------
+ 
++// Publish this server's player count of a stream (see globals.hpp:
++// rtsp_players).  The worker runs while it is above zero, and stops at zero
++// unless an HTTP fMP4 client (/chN.mp4) still reads the stream.
++template <typename Stream>
++static void rtspPlayersChanged(Stream &st, int players) {
++    update_stream_clients(st,
++                          [players](Stream &s) { s.rtsp_players = players; });
++}
++
+ void RtspServer::closeClient(int idx) {
+     if (idx < 0 || idx >= static_cast<int>(sessions_.size())) return;
+     auto &s = sessions_[idx];
+@@ -677,20 +686,19 @@
+             activePlayers_[s->videoChn]--;
+             if (activePlayers_[s->videoChn] <= 0) {
+                 activePlayers_[s->videoChn] = 0;
+-                if (global_video[s->videoChn]) {
+-                    global_video[s->videoChn]->hasDataCallback.store(
+-                        false, std::memory_order_relaxed);
+-                }
++            }
++            if (global_video[s->videoChn]) {
++                rtspPlayersChanged(*global_video[s->videoChn],
++                                   activePlayers_[s->videoChn]);
+             }
+         }
+         if (s->hasAudio) {
+             activeAudioPlayers_--;
+             if (activeAudioPlayers_ <= 0) {
+                 activeAudioPlayers_ = 0;
+-                if (global_audio[0]) {
+-                    global_audio[0]->hasDataCallback.store(
+-                        false, std::memory_order_relaxed);
+-                }
++            }
++            if (global_audio[0]) {
++                rtspPlayersChanged(*global_audio[0], activeAudioPlayers_);
+             }
+         }
+     }
+@@ -1633,9 +1641,8 @@
+ 
+         // Ensure video frames flow --- set hasDataCallback
+         if (s->videoChn < NUM_VIDEO_CHANNELS && global_video[s->videoChn]) {
+-            global_video[s->videoChn]->hasDataCallback.store(
+-                true, std::memory_order_relaxed);
+-            global_video[s->videoChn]->should_grab_frames.notify_one();
++            rtspPlayersChanged(*global_video[s->videoChn],
++                               activePlayers_[s->videoChn] + 1);
+             // Request fresh IDR so client gets SPS/PPS immediately
+             IMP_Encoder_RequestIDR(s->videoChn);
+         }
+@@ -1665,9 +1672,7 @@
+             []() {})
+             .id;
+ 
+-        global_audio[0]->hasDataCallback.store(
+-            true, std::memory_order_relaxed);
+-        global_audio[0]->should_grab_frames.notify_one();
++        rtspPlayersChanged(*global_audio[0], activeAudioPlayers_ + 1);
+ 
+         activeAudioPlayers_++;
+     }
+diff --git a/src/stream/globals.hpp b/src/stream/globals.hpp
+--- a/src/stream/globals.hpp
++++ b/src/stream/globals.hpp
+@@ -155,6 +155,31 @@
+   }
+ };
+ 
++/* Change a stream's client counts (rtsp_players, http_clients) and bring
++ * its hasDataCallback in line with them, as one step: see the comment in
++ * audio_stream. The worker is woken when the flag is up. The flag is
++ * written under mutex_main, because the worker reads it and goes to sleep
++ * on should_grab_frames under that mutex: a wake-up sent between its check
++ * and its wait would be lost, and a client that came just then would get
++ * no frames. Not to be called with mutex_main held.
++ */
++template <typename Stream, typename Change>
++inline void update_stream_clients(Stream &st, Change change) {
++  std::lock_guard<std::mutex> lock(st.clients_lock);
++  change(st);
++  if (st.rtsp_players < 0)
++    st.rtsp_players = 0;
++  if (st.http_clients < 0)
++    st.http_clients = 0;
++  bool wanted = st.rtsp_players > 0 || st.http_clients > 0;
++  {
++    std::lock_guard<std::mutex> main_lock(mutex_main);
++    st.hasDataCallback.store(wanted);
++  }
++  if (wanted)
++    st.should_grab_frames.notify_one();
++}
++
+ struct audio_stream {
+   int devId;
+   int aiChn;
+@@ -170,6 +195,17 @@
+    * is registered right now.
+    */
+   std::atomic<bool> hasDataCallback;
++  /* hasDataCallback has two kinds of owners: the RTSP server (its playing
++   * sessions) and the HTTP fMP4 clients (/chN.mp4). Each counts its own
++   * here, and the flag is up while either count is: otherwise a browser
++   * closing its MP4 preview starved a playing RTSP session (and the other
++   * way round). The counts and the flag only change together, under
++   * clients_lock (update_stream_clients() above): every HTTP client is a
++   * thread of its own, the RTSP server another.
++   */
++  std::mutex clients_lock;
++  int rtsp_players = 0;
++  int http_clients = 0;
+   std::mutex onDataCallbackLock; // protects onDataCallback from deallocation
+   std::condition_variable should_grab_frames;
+   binary_semaphore_compat is_activated{0};
+@@ -202,6 +238,9 @@
+   bool encoder_paused = false; // encoder idled while no subscribers
+   std::atomic<bool> bootstrap_requested{false};
+   std::atomic<bool> hasDataCallback; // see comment in audio_stream
++  std::mutex clients_lock; // see comment in audio_stream
++  int rtsp_players = 0;
++  int http_clients = 0;
+   std::atomic<bool> mp4_waiting_for_idr;
+   std::atomic<int64_t> mp4_required_idr_ts_us;
+   std::atomic<int64_t> mp4_last_idr_ts_us;

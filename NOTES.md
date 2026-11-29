@@ -734,6 +734,52 @@ FFmpeg は publish 中にサーバから Set Chunk Size を受けると、それ
   は通す) のが筋だが、prudynt の再ビルドと差し替え (配信が数秒止まる) が要る。録画の用途なら、
   `tools/concat-recordings.sh` が音声基準で並べ直すので実害は小さい
 
+## 2026-11 追記: プレビューを閉じると配信が止まる (prudynt パッチ)
+
+lapcam の MP4 プレビュー (`/api/preview.mp4` → prudynt の `:8080/ch0.mp4`) を閉じるたびに、YouTube への配信が
+65〜100 秒止まっていた。Camera タブから Stream など別のタブへ移る、ブラウザを閉じる、がすべて当てはまる。
+
+### 事実 (2026-11-26、実機 v2.3.0-14-g280d233)
+
+- プレビューを閉じた直後から wlan0 の送信が 1.1 Mbps → 数 kbps になる。ffmpeg は生きたまま、RTSP の接続も
+  ESTABLISHED のまま (キューは両側 0)、YouTube 側の接続だけが `CLOSE_WAIT` (YouTube が先に閉じた)
+- 65 秒後に prudynt が `Closing client session ... playing=1` を出し、ffmpeg が `Error writing trailer: End of file`
+  (`rc=187`) で終わって 2 秒後に再接続する。Wi-Fi (RSSI -38) もメモリも関係ない
+- カメラの中で `curl -m 4 -o /dev/null http://127.0.0.1:8080/ch0.mp4` を 1 回打つだけで必ず再現する
+
+### 仕組み (prudynt のソースで確認)
+
+- 映像ワーカーは `hasDataCallback` が立っている間だけタップ (RTSP のセッション、fMP4 のクライアント) へフレームを配る
+- この旗を RTSP サーバ (`activePlayers_`) と HTTP の fMP4 (`g_stream_clients`) が別々に数えていて、どちらも
+  「自分の数が 0 になったら旗を下ろす」。fMP4 の最後のクライアントが抜けると、RTSP で再生中でも旗が下りる
+  (`HTTPMJPEG.cpp` の `release_stream_client`)。逆 (RTSP が抜けると fMP4 が止まる) も同じ
+- ffmpeg の RTSP の keepalive (`GET_PARAMETER`) はパケットを読む合間にしか出ない。映像も音声も来ないと出せず、
+  prudynt が 65 秒の無通信 (`checkSessionTimeouts`) でセッションを閉じて、ようやく ffmpeg が EOF で終わる
+- ffmpeg の `-timeout` (RTSP のソケットの無通信タイムアウト) では検知できない: 止まっている間も RTCP が数秒おきに
+  流れる (10 秒にして試したが、終わるのは同じく 65 秒後だった)
+
+### 対処 `patches/prudynt-stream-clients.diff`
+
+`video_stream` / `audio_stream` に `rtsp_players` と `http_clients` を持たせ、両方が 0 の時だけ
+`hasDataCallback` を下ろす。数と旗は `clients_lock` を取ってまとめて変える (`update_stream_clients`): fMP4 の
+クライアントは 1 本ずつ別スレッド、RTSP サーバもまた別のスレッドで、ロックなしだと開閉が重なった時に数や旗が
+ずれる。旗は `mutex_main` も取って書く: ワーカーは `mutex_main` を持ったまま旗を読み、`should_grab_frames` で眠る
+ので、確認と眠る間 (ch1 はその間にエンコーダを止める) に来た通知が失われ、その時に開いた fMP4 に映像が来なくなる
+(通知を失う形は元の prudynt にもあった)。`package/prudynt-t/0003-stream-clients.patch` として Buildroot に当てる
+(prepare.sh)。
+
+確認 (2026-11-26、実機): 配信中に ch0 の fMP4 を 3 回開閉、2 本を重ねて開閉、ch1 の fMP4 を開閉しても、ffmpeg の
+pid は変わらず送信も 1.1 Mbps のまま。ch1 は閉じた後に `encoder paused (idle)` へ戻る (誰も見ていない時に止まる
+動きは残っている)。この確認はロックを入れる前の版のもの。
+
+確認 (2026-11-29、実機、ロックを入れた版 = 旗を `mutex_main` の下で書く版、の prudynt だけを差し替え): 配信中に ch0 の fMP4 を 3 回開閉、2 本を重ねて
+開閉、ch1 の fMP4 を開閉しても、ffmpeg の pid は変わらず送信も 1.1〜1.2 Mbps のまま。逆向きは ch1 で見た: fMP4 を
+読んでいる間に RTSP で ch1 を再生して切っても (`PLAY started: ch=1` → `Closing client session ... playing=1`)、fMP4 は
+その後も増え続け、閉じると `stream1: encoder paused (idle)` に戻る。ch1 を 24 本・ch0 を 8 本、0.15 秒おきに重ねて
+開閉した後も、新しく開いた fMP4 は ch0・ch1 とも映像が来て、ch1 は idle に戻り、配信は続いていた。ch1 の fMP4 を
+閉じて 0〜380 ms 後に開き直すのを 20 回: 毎回映像が来た (`mutex_main` を取る前の版では 20 回中 1 回、3 秒で
+18 KB しか来なかったが、通知の取りこぼしだったとは確かめていない)。ブラウザでの
+操作と、ファームウェア全体を焼いての起動は未確認。
 ## 2026-11 追記: 時計が合った瞬間に配信が 1 回切れる (prudynt パッチ)
 
 配信中に NTP が時計を合わせると、prudynt が再生中の RTSP セッションを閉じ、ffmpeg が終わって再接続する。
