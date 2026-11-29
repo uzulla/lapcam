@@ -763,17 +763,22 @@ lapcam の MP4 プレビュー (`/api/preview.mp4` → prudynt の `:8080/ch0.mp
 `video_stream` / `audio_stream` に `rtsp_players` と `http_clients` を持たせ、両方が 0 の時だけ
 `hasDataCallback` を下ろす。数と旗は `clients_lock` を取ってまとめて変える (`update_stream_clients`): fMP4 の
 クライアントは 1 本ずつ別スレッド、RTSP サーバもまた別のスレッドで、ロックなしだと開閉が重なった時に数や旗が
-ずれる。`package/prudynt-t/0003-stream-clients.patch` として Buildroot に当てる (prepare.sh)。
+ずれる。旗は `mutex_main` も取って書く: ワーカーは `mutex_main` を持ったまま旗を読み、`should_grab_frames` で眠る
+ので、確認と眠る間 (ch1 はその間にエンコーダを止める) に来た通知が失われ、その時に開いた fMP4 に映像が来なくなる
+(通知を失う形は元の prudynt にもあった)。`package/prudynt-t/0003-stream-clients.patch` として Buildroot に当てる
+(prepare.sh)。
 
 確認 (2026-11-26、実機): 配信中に ch0 の fMP4 を 3 回開閉、2 本を重ねて開閉、ch1 の fMP4 を開閉しても、ffmpeg の
 pid は変わらず送信も 1.1 Mbps のまま。ch1 は閉じた後に `encoder paused (idle)` へ戻る (誰も見ていない時に止まる
 動きは残っている)。この確認はロックを入れる前の版のもの。
 
-確認 (2026-11-29、実機、ロックを入れた版の prudynt だけを差し替え): 配信中に ch0 の fMP4 を 3 回開閉、2 本を重ねて
+確認 (2026-11-29、実機、ロックを入れた版 = 旗を `mutex_main` の下で書く版、の prudynt だけを差し替え): 配信中に ch0 の fMP4 を 3 回開閉、2 本を重ねて
 開閉、ch1 の fMP4 を開閉しても、ffmpeg の pid は変わらず送信も 1.1〜1.2 Mbps のまま。逆向きは ch1 で見た: fMP4 を
 読んでいる間に RTSP で ch1 を再生して切っても (`PLAY started: ch=1` → `Closing client session ... playing=1`)、fMP4 は
 その後も増え続け、閉じると `stream1: encoder paused (idle)` に戻る。ch1 を 24 本・ch0 を 8 本、0.15 秒おきに重ねて
-開閉した後も、新しく開いた fMP4 は ch0・ch1 とも映像が来て、ch1 は idle に戻り、配信は続いていた。ブラウザでの
+開閉した後も、新しく開いた fMP4 は ch0・ch1 とも映像が来て、ch1 は idle に戻り、配信は続いていた。ch1 の fMP4 を
+閉じて 0〜380 ms 後に開き直すのを 20 回: 毎回映像が来た (`mutex_main` を取る前の版では 20 回中 1 回、3 秒で
+18 KB しか来なかったが、通知の取りこぼしだったとは確かめていない)。ブラウザでの
 操作と、ファームウェア全体を焼いての起動は未確認。
 
 ## 残タスク

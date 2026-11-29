@@ -115,13 +115,17 @@ diff --git a/src/network/rtsp/RtspServer.cpp b/src/network/rtsp/RtspServer.cpp
 diff --git a/src/stream/globals.hpp b/src/stream/globals.hpp
 --- a/src/stream/globals.hpp
 +++ b/src/stream/globals.hpp
-@@ -155,6 +155,24 @@
+@@ -155,6 +155,31 @@
    }
  };
  
 +/* Change a stream's client counts (rtsp_players, http_clients) and bring
 + * its hasDataCallback in line with them, as one step: see the comment in
-+ * audio_stream. The worker is woken when the flag is up.
++ * audio_stream. The worker is woken when the flag is up. The flag is
++ * written under mutex_main, because the worker reads it and goes to sleep
++ * on should_grab_frames under that mutex: a wake-up sent between its check
++ * and its wait would be lost, and a client that came just then would get
++ * no frames. Not to be called with mutex_main held.
 + */
 +template <typename Stream, typename Change>
 +inline void update_stream_clients(Stream &st, Change change) {
@@ -132,7 +136,10 @@ diff --git a/src/stream/globals.hpp b/src/stream/globals.hpp
 +  if (st.http_clients < 0)
 +    st.http_clients = 0;
 +  bool wanted = st.rtsp_players > 0 || st.http_clients > 0;
-+  st.hasDataCallback.store(wanted);
++  {
++    std::lock_guard<std::mutex> main_lock(mutex_main);
++    st.hasDataCallback.store(wanted);
++  }
 +  if (wanted)
 +    st.should_grab_frames.notify_one();
 +}
@@ -140,7 +147,7 @@ diff --git a/src/stream/globals.hpp b/src/stream/globals.hpp
  struct audio_stream {
    int devId;
    int aiChn;
-@@ -170,6 +188,17 @@
+@@ -170,6 +195,17 @@
     * is registered right now.
     */
    std::atomic<bool> hasDataCallback;
@@ -158,7 +165,7 @@ diff --git a/src/stream/globals.hpp b/src/stream/globals.hpp
    std::mutex onDataCallbackLock; // protects onDataCallback from deallocation
    std::condition_variable should_grab_frames;
    binary_semaphore_compat is_activated{0};
-@@ -202,6 +231,9 @@
+@@ -202,6 +238,9 @@
    bool encoder_paused = false; // encoder idled while no subscribers
    std::atomic<bool> bootstrap_requested{false};
    std::atomic<bool> hasDataCallback; // see comment in audio_stream
