@@ -23,6 +23,7 @@
 *stream-key*
 
 # --- ローカル環境 ---
-.claude/
+.claude/*
+!.claude/skills/
 .DS_Store
 tmp/
