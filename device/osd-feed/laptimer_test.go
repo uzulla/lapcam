@@ -503,3 +503,33 @@ func TestLapTimerHistory(t *testing.T) {
 		t.Errorf("another circuit: %q", v["history"])
 	}
 }
+
+// A datagram of the week before that arrives after the week turned over is
+// out of order, not a week of driving.
+func TestLapTimerLateDatagramAcrossTheWeek(t *testing.T) {
+	l := testTimer(testCircuit(t, true))
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	xs := []float64{-1, 1, 0, 2}
+	for i, itow := range []int64{gpsWeekMs - 20, 20, gpsWeekMs - 20, 60} {
+		lat, lon := at(xs[i], 0)
+		l.sample(lat, lon, itow, now)
+	}
+	if !l.started {
+		t.Fatal("the line was crossed: a lap must be running")
+	}
+	v, _ := l.Poll(context.Background())
+	if ms, _ := v["current_ms"].(int64); ms < 0 || ms > 100 {
+		t.Errorf("current_ms %v, want well under a second", v["current_ms"])
+	}
+}
+
+func TestLapMillisecondsInTemplates(t *testing.T) {
+	if f, ok := toFloat(int64(60000)); !ok || f != 60000 {
+		t.Errorf("toFloat(int64) = %v, %v", f, ok)
+	}
+	mul := funcs["mul"].(func(a, b any) float64)
+	if got := mul(int64(60000), 0.001); got != 60.0 {
+		t.Errorf("mul(int64 60000, 0.001) = %v", got)
+	}
+}

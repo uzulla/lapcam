@@ -315,6 +315,8 @@ func (l *lapTimer) move(lat, lon, speed float64, itow int64, at time.Time) {
 	dt := itow - l.pItow
 	if dt < -gpsWeekMs/2 {
 		dt += gpsWeekMs // the week turned over
+	} else if dt > gpsWeekMs/2 {
+		dt -= gpsWeekMs // a late datagram of the week before, after the turn
 	}
 	switch {
 	case dt <= 0 && dt > -lapGapMs:

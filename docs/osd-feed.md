@@ -366,7 +366,8 @@ SD カードに最初から入っている `circuits.json` (`firmware/sdcard/cir
 
 osd-feed.json 側は、位置を取る `udp` の source を指す `laptimer` の source を足し、テキストのテンプレートから参照する
 (付属の osd-feed.json には `lap` という名前で入っていて、`textfile` のテンプレートが下のものになっている。
-lapcam の OSD タブでは **Laptime** という名前の枠で、既定で有効 (36 桁 × 6 行)。近くにサーキットが無い間は中身が空なので、枠ごと映らない):
+lapcam の OSD タブでは **Laptime** という名前の枠で、既定で有効 (36 桁 × 6 行)。近くにサーキットが無い間は中身が空なので、枠ごと映らない。
+これは新しく作ったカードの話で、前からあるカードは [足すものがある](getting-started.md#前からあるカードでラップタイムを出す)):
 
 ```json
 "sources": {
