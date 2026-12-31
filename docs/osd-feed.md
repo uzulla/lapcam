@@ -210,13 +210,14 @@ LAN (同じブロードキャストドメイン) にあること。SD カード�
 {
   "interval_ms": 100,
   "sources": {
-    "racebox": { "type": "udp", "listen": ":5005", "match": { "type": "racebox" }, "stale_ms": 500 }
+    "racebox": { "type": "udp", "listen": ":5005", "match": { "type": "racebox" }, "stale_ms": 500 },
+    "obd": { "type": "udp", "listen": ":5006", "match": { "type": "obd" }, "stale_ms": 1000, "interval_ms": 100 }
   },
   "slots": {
     "imagefile": { "png": "/mnt/mmcblk0p1/logo.png" },
     "imagefile2": { "gball": { "source": "racebox", "invert_lateral": true } },
     "textfile3": {
-      "template": "{{if .racebox.ok}}{{printf \"%3.0f\" (mul .racebox.speed_mps 3.6)}}{{else}}---{{end}} km/h"
+      "template": "{{if and .racebox.ok .racebox.fix_ok}}{{printf \"%3.0f\" (mul .racebox.speed_mps 3.6)}}{{else if and .obd.ok .obd.speed_kmh}}{{printf \"%3.0f\" (mul .obd.speed_kmh 1)}}{{else}}---{{end}} km/h"
     }
   }
 }
@@ -249,6 +250,18 @@ LAN (同じブロードキャストドメイン) にあること。SD カード�
 - **データが来ない間** (`stale_ms` の間 `match` に合う JSON が届かない、値が数値でない) は玉と軌跡を消し、輪だけ残す。
   戻った時に古い軌跡を引きずらない
 - **速度はテキスト** (`textfile3`)。esp32-racebox-bridge の `speed_mps` は GPS の速度なので、止まっていても 1〜2 km/h 出ることがある
+- **GPS が使えない間は車の車速を出す。** RaceBox のデータが届いていて測位できている (`fix_ok`) 間は GPS の速度、そうでなければ
+  [lapcam-dongle](https://github.com/uzulla/lapcam-dongle) が UDP の 5006 番に流す車の値 (`obd` の source) の `speed_kmh`、
+  どちらも無ければ `---`。dongle が無くてもそのまま使える (RaceBox が測位できていない間は `---` になる)。車速の細かさは車による
+  (ECU に問い合わせる車では 1 km/h 刻み、1 秒に 5 回ほど)。G ボールと走行図は RaceBox の値だけを使う
+- **前からあるカードでこれを使う時は、先に `obd` の source を足す。** カードを更新しても、カードにある `osd-feed.json` は
+  書き換わらない。順番は次のとおり:
+  1. カードを PC に挿し (または ssh で)、`osd-feed.json` の `sources` に上の例の `obd` の行を足す
+  2. そのあとで、速度のテンプレートを上の例のものに書き換える (lapcam の OSD タブでも、同じファイルの中でもよい)
+
+  OSD タブは source を足さない。`obd` の source が無いままテンプレートだけを替えると、osd-feed はテンプレートのエラー
+  (`nil pointer evaluating interface {}.ok (sources: [...])`) で起動せず、速度だけでなく osd-feed が出す他の表示も出なくなる。
+  そうなったら source を足すか、テンプレートを元に戻す
 - 負荷 (720p 配信中、RaceBox から 25 件/秒、上の設定): osd-feed **2.65%**、prudynt 7.8% (G ボール無しの 7.25% から +0.5)。
   G ボール無しで同じ 100ms 描画なら osd-feed 1.1%。下げるために効いたこと:
   - 画像は玉と軌跡の周りだけ描き直す。スロット全体 (200×242、189KB) を毎回複製すると、それだけで osd-feed が 8% を超えた
