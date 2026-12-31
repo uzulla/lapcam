@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -37,6 +38,13 @@ type SourceConfig struct {
 	Listen     string            `json:"listen"`     // udp: address to receive on (":5005")
 	Match      map[string]string `json:"match"`      // udp: keep only objects whose members have these string values
 	StaleMs    int               `json:"stale_ms"`   // udp: not ok after this long without a datagram (default 1000)
+	// laptimer (laptimer.go): lap times from the positions of a udp source
+	Source        string   `json:"source"`          // the udp source the positions come from (required)
+	Circuits      string   `json:"circuits"`        // the timing lines (default: circuits.json next to this file)
+	MinLapS       float64  `json:"min_lap_s"`       // a crossing sooner than this after the last is not a lap (default 20)
+	MaxDistanceKm float64  `json:"max_distance_km"` // a circuit further away than this is not used (default 10)
+	ShowLastS     *float64 `json:"show_last_s"`     // how long "flash" stays true after a lap (default 5)
+	StopS         *float64 `json:"stop_s"`          // standing this long ends the running lap (default 120, 0 = never)
 }
 
 // SlotConfig: what to draw in one of prudynt's text overlays. The slot name is
@@ -247,6 +255,22 @@ func loadConfig(path string) (*Config, error) {
 		// redraw is enough; each poll parses a datagram (0.5 ms on the camera)
 		if s.Type == "udp" && s.IntervalMs <= 0 {
 			s.IntervalMs = 100
+			c.Sources[name] = s
+		}
+		if s.Type == "laptimer" {
+			if from, ok := c.Sources[s.Source]; !ok || from.Type != "udp" {
+				return nil, fmt.Errorf("%s: source %q: laptimer needs \"source\": the name of a udp source (the positions)", path, name)
+			}
+			if !(s.MinLapS >= 0) || !(s.MaxDistanceKm >= 0) || (s.ShowLastS != nil && !(*s.ShowLastS >= 0 && *s.ShowLastS <= 3600)) || (s.StopS != nil && !(*s.StopS >= 0 && *s.StopS <= 3600)) {
+				return nil, fmt.Errorf("%s: source %q: min_lap_s and max_distance_km must be >= 0, show_last_s and stop_s 0..3600", path, name)
+			}
+			if s.Circuits == "" {
+				s.Circuits = filepath.Join(filepath.Dir(path), "circuits.json")
+			}
+			// the running clock shows tenths: once per redraw, like udp
+			if s.IntervalMs <= 0 {
+				s.IntervalMs = 100
+			}
 			c.Sources[name] = s
 		}
 	}

@@ -40,5 +40,6 @@ FILES
   youtube-relay.json          stream key etc. (lapcam's Stream tab writes it)
   prudynt-osd.json            OSD layout (lapcam's OSD tab writes it)
   osd-feed.json               what the OSD shows (logo, G-ball, track, text)
+  circuits.json               the lap timer's timing lines, one per circuit (Fuji Speedway at first; add yours: docs/osd-feed.md)
   logo.png                    the logo shown by the OSD (the team's by default; replace it from lapcam's OSD tab)
   recordings/                 SD recordings, one folder per day

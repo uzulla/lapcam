@@ -37,6 +37,8 @@ var sourceTypes = map[string]func(SourceConfig) (Source, error){
 	"tick":  newTickSource,
 	"http":  newHTTPSource,
 	"udp":   newUDPSource,
+	// fed by a udp source rather than polling anything itself (laptimer.go)
+	"laptimer": newLapTimerSource,
 }
 
 // starter is a source that has to be set going before it is polled (udp:
