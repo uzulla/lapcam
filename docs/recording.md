@@ -105,6 +105,10 @@ scp -O -r root@<camera-ip>:/mnt/mmcblk0p1/recordings ~/Downloads/               
 
 録画中にコピーすると、書き込み中の最後の 1 本だけ途中までの内容になる。
 
+RaceBox のデータが届いている間の録画には、最初の MP4 と同じ名前の **`.csv`** (GPS・G・車の値のログ。
+[osd-feed.md](osd-feed.md#録画中のログ-csv)) が隣にできる。フォルダごとコピーすれば一緒に取れる。Recordings タブでは、
+zip でダウンロードすると同じ名前の CSV も入り、MP4 を消すと同じ名前の CSV も消える (Save は MP4 だけ)。
+
 ## 1 本につなぐ (`tools/concat-recordings.sh`)
 
 ```sh
@@ -118,7 +122,10 @@ PC に ffmpeg が必要 (`brew install ffmpeg`)。出力は録画 1 回につき
 (例: `GAP=60 tools/concat-recordings.sh ...`)。`%H-%M-%S.mp4` でない名前のファイルは分けない。
 入力フォルダの下の `rec-*.mp4` は読まない (出力先を入力フォルダにした時の、このスクリプト自身の出力)。
 同じ名前になる録画が 2 つあれば、後のほうに `-2` を付ける。
-テスト: `sh tools/concat-recordings_test.sh` (ffmpeg で作った 2 秒のファイルで、分け方、`GAP`、出力の名前)。
+MP4 と同じ名前の `.csv` (上のログ) が隣にあれば、出力と同じ名前の `.csv` として写す (`rec-2026-11-20_18-25-30.csv`。
+`log -> <path> (<行数> rows)` と出る)。`GAP` で 2 回以上の録画が 1 本になった時は、2 つ目以降のログを `-2.csv`、`-3.csv` にする
+(それぞれの `t_ms` は自分の録画の始まりから数えたままで、つなぎ直さない)。
+テスト: `sh tools/concat-recordings_test.sh` (ffmpeg で作った 2 秒のファイルで、分け方、`GAP`、出力の名前、ログの写し)。
 
 再エンコードはしない。`ffmpeg -f concat -c copy` をそのまま使ってはいけない理由:
 

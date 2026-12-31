@@ -342,3 +342,16 @@ func TestWifiSaveRefusedWhileSwitching(t *testing.T) {
 		t.Fatalf("file changed by the refused save:\n%s", b)
 	}
 }
+
+// the log of a recording sits next to its first clip, under its name
+func TestLogOf(t *testing.T) {
+	for in, want := range map[string]string{
+		"/mnt/sd/recordings/2026/12/31/16-14-12.mp4": "/mnt/sd/recordings/2026/12/31/16-14-12.csv",
+		"2026/12/31/16-14-12.MP4":                    "2026/12/31/16-14-12.csv",
+		"a.b/16-14-12.mp4":                           "a.b/16-14-12.csv",
+	} {
+		if got := logOf(in); got != want {
+			t.Errorf("logOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

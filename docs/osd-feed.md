@@ -82,6 +82,7 @@ device/install-osd-feed.sh root@<camera-ip>       # SD にバイナリと (無�
 |---|---|
 | `interval_ms` | 描く間隔 (既定 250、下限 100)。prudynt 側がファイルを見るのは 100ms ごとなので、それより短くしても速くならない |
 | `clear_on_exit` | 終了時にスロットのファイルを消す (既定 true) |
+| `log` | 録画中、RaceBox のデータを CSV で録画の隣に書き出す ([下記](#録画中のログ-csv))。`source` (RaceBox の `udp` source の名前。必須)、`car` (車の値の `udp` source の名前。書けば `car_*` の列が付く)、`car_keys` (車のどの値を、どの順で列にするか)、`dir` (録画フォルダ。普通は書かない) |
 | `sources.<名前>` | データ源。`type` と `interval_ms` (取得間隔、既定 1000)、type ごとの項目 (下表)。名前はテンプレートから `.<名前>.<キー>` で参照する |
 | `slots.imagefile` 〜 `slots.imagefile4` | 画像スロット ([osd.md](osd.md#画像-ロゴなど-を重ねる-osdimagefile))。4 枚は別々に置ける (ロゴ、G ボール、走行図、リモートカメラ)。`png` (SD カード上の透過 PNG) か `url` (JPEG / PNG を取ってくる URL。[下記](#リモートカメラ-url-から取る画像)。`interval_ms` で取得間隔)、`fit` (`contain` = 縮めて収める・拡大はしない・中央配置、`none` = そのまま中央に置き、はみ出た分は切る。既定 `contain`)、`png_box` (PNG を置く場所 `{"x","y","width","height"}`。既定はスロット全体)、`gball` ([G ボール](#racebox-の-g-ボールと速度))、`track` ([走行図](#racebox-の-gps-から走行図))。`png`、`url`、`gball`、`track` の少なくとも 1 つが要る (`png` と `url` は同時には書けない)。`width` / `height` / `path` は普通は書かない (prudynt から読む) |
 | `slots.<スロット>` | `textfile` / `textfile2` / `textfile3`。`template` は Go の text/template (lapcam の OSD タブのテキスト枠で編集するのがこれ)。`path` / `cols` / `rows` は普通は書かない: 起動時と以後 30 秒ごとに prudynt から読んで追従する (OSD タブで大きさを変えれば 30 秒以内に切る幅も変わる。prudynt が答えない時は docs/osd.md の既定値)。**ここに書いた値は prudynt の値より常に優先される**ので、OSD タブで変えたのに反映されない時はここに古い値が残っていないか見る |
@@ -452,6 +453,51 @@ LAP:8  0:47.3 L:1:23.45 B:1:22.98     今の周の番号、今の周の経過、
 - circuits.json を書き換えたら `service restart osd-feed`。書き間違い (知らないキー、緯度と経度が逆、線が長すぎる等) は
   起動時にログに出て `status` が `nocircuits` になる (OSD の他の部分は止めない)
 - 負荷はカメラ実機では未計測。増えるのは届いた JSON を毎件読む分で、1 件 0.5 ms (上の実測) × 25 件/秒 = 約 1% の見込み
+
+### 録画中のログ (CSV)
+
+カメラが SD カードに録画している間 ([recording.md](recording.md))、RaceBox のデータを 1 件 1 行の CSV にして、録画の隣に書き出す。
+[lapcam-dongle](https://github.com/uzulla/lapcam-dongle) や [esp32-racebox-bridge](https://github.com/uzulla/esp32-racebox-bridge) が
+UDP で流しているものをカメラ側で保存するので、SD カードの無い dongle でもログが残る。SD カードに最初から入っている `osd-feed.json` で有効になっている。
+
+```json
+"log": { "source": "racebox", "car": "obd" }
+```
+
+```text
+# lapcam log (osd-feed). One row per RaceBox data message received over UDP while the camera records, t_ms = ms since the recording started
+# ...
+t_ms,utc,fix,sats,lat,lon,alt_m,speed_kmh,heading_deg,hacc_m,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z,batt,charging,car_rpm,car_speed_kmh,...
+94,2026-12-31T09:40:35.240Z,3,14,35.3722789,138.9269493,580.456,100.00,51.12345,0.512,0.012,-0.345,1.001,0.12,-3.45,6.78,90,1,3250,99.5,...
+```
+
+- **列**: `charging` までの 18 列は esp32-racebox-bridge の SD ログと同じ名前・同じ順・同じ単位で、
+  [circuit-log-viewer](https://github.com/uzulla/circuit-log-viewer) でそのまま読める。違いは小数の桁数だけ (送られてきた数字をそのまま書くので、
+  高度・方位・水平精度の桁が多い)。`speed_kmh` は `speed_mps` × 3.6 を小数 2 桁、`utc` はミリ秒まで (時刻が確定する前は空)
+- **車の値**: `car` を書くと、その後ろに `car_<キー>` の列が付く。値はその行の時点でいちばん新しいもの (1.5 秒より古ければ空。車が出していない値も空)。
+  既定の列は `rpm` `speed_kmh` `pedal_pct` `throttle_pct` `load_pct` `boost_kpa` `map_kpa` `coolant_c` `oil_c` `intake_c` `lambda` `maf_gps`
+  `fuel_lph` `fuel_l` `batt_v` (lapcam-dongle の `type: "obd"` のメンバー)。`car_keys` で選び直せる (英数字と `_` の名前、64 個まで)
+- **ファイル**: 録画 1 回につき 1 本。その録画の最初の MP4 と同じフォルダ・同じ名前で、拡張子が `.csv`
+  (`recordings/2026/12/31/16-14-12.csv`。名前は prudynt が録画中に置く `/run/prudynt/mp4ctl-ch*.active` の `path=` から取る)。
+  1 分ごとに MP4 が替わっても CSV は続く。最初の行が届いた時に作るので、RaceBox のデータが来ていない録画には作られない。同じ名前が既にあれば `-2`、`-3` を付ける
+- **`t_ms`** は録画が始まった時刻 (上の印のファイルができた時刻) からのミリ秒。行の時刻はデータグラムがカメラに届いた時刻
+- **録画しているかは 0.1 秒ごとに見る。** 録画の印が 2 秒見えなければ終わりとしてファイルを閉じる。印が消えた後に届いた行は書かない
+- **1 秒ごとにカードへ書き切る** (flush と fsync)。電源が急に切れても、失うのは最後の 1 秒ほど
+- **Wi-Fi で届かなかった分は行が抜ける。** esp32-racebox-bridge 自身の SD ログは受けたものを直接書くので抜けないが、こちらは UDP 越しなので、
+  届かなかったデータグラムの行は無い (`t_ms` の間隔が 40 ms より開く)。自宅の Wi-Fi で机の上に置いた実測 (2026-12-31、60 秒) では 1402 行
+  (25 件/秒なら 1500 行) で、開いた間隔は最大 0.3 秒だった
+- **動画との時刻合わせ**: 60 秒の録画 (結合後 60.23 秒) で最後の行の `t_ms` は 60212 だった。`t_ms` の 0 と映像の最初のフレームがどれだけ
+  ずれているかは測っていない
+- **負荷** (カメラ実機、10 秒平均を 3 回、ラップタイムありの設定): 録画していない時 3.8〜4.2%、録画してログを書いている時 4.2〜4.5%。
+  録画していない間は、ログのためにデータグラムを読むことはしない
+- **大きさ**: 60 秒で約 200 KB (1 時間で約 12 MB)。録画は 1 時間で約 480 MB
+- **古いログの片付け**: カードがいっぱいになると Thingino の `recordmgr` が古い動画から消すが、CSV は消さない。そのままだと日付のフォルダが
+  空にならず溜まり続けるので、osd-feed が起動時と録画が終わるたびに、**動画が 1 本も残っていない日のフォルダにある `.csv` を消す**
+  (`%Y/%m/%d` の形のフォルダだけを見る。動画が 1 本でも残っている日のログは残す)
+- lapcam の Recordings タブでは、MP4 を消すと同じ名前の CSV も消え、zip でダウンロードすると同じ名前の CSV も入る。
+  PC でつなぐ `tools/concat-recordings.sh` は CSV を出力の隣に `rec-….csv` として写す ([recording.md](recording.md#1-本につなぐ-toolsconcat-recordingssh))
+- **前からあるカード**では `osd-feed.json` に `log` が無いので書かれない。使うには `osd-feed.json` に上の `log` の行を足して
+  `service restart osd-feed` (`car` を書くなら、その名前の `udp` source が `sources` にあること。無ければ起動時にエラーになる)
 
 ### 外部データを足す
 

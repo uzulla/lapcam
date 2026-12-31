@@ -375,7 +375,7 @@ func TestUDPSourceFeedsTheLapTimer(t *testing.T) {
 	src, _ := newUDPSource(SourceConfig{Listen: "127.0.0.1:0", Match: map[string]string{"type": "racebox"}})
 	u := src.(*udpSource)
 	l := testTimer(testCircuit(t, true))
-	u.taps = append(u.taps, l.feed)
+	u.taps = append(u.taps, udpTap{fn: l.feed})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if err := u.Start(ctx); err != nil {
