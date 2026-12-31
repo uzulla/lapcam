@@ -159,10 +159,11 @@ a { color: var(--accent); }
 .panel button.apply:disabled { opacity: .5; }
 
 /* wifi */
-.wifi-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; background: var(--panel); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+.wifi-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; background: var(--panel); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
 .wifi-row button { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14px; }
 .wifi-row button.danger { color: var(--red); }
 .wifi-row button:disabled { opacity: .35; }
+.wifi-row button.confirm { background: #f5a524; border-color: #f5a524; color: #000; }
 .row button.confirm { background: #f5a524; border-color: #f5a524; color: #000; }
 .panel label.active-row { display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .panel input[type=checkbox] { width: 20px; height: 20px; }
