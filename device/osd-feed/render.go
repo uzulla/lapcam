@@ -83,12 +83,14 @@ func toInt(v any) int {
 }
 
 // toFloat - a template argument or source value as a number: JSON numbers
-// are float64, our own sources' are int; anything else (missing, text) is not
+// are float64, our own sources' are int or int64; anything else (missing, text) is not
 func toFloat(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:
 		return x, !math.IsNaN(x) && !math.IsInf(x, 0)
 	case int:
+		return float64(x), true
+	case int64: // laptimer's milliseconds
 		return float64(x), true
 	case json.Number: // udp source: the number's text, converted on use
 		f, err := strconv.ParseFloat(string(x), 64)

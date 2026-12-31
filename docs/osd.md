@@ -41,8 +41,8 @@ echo 'REC' > /run/prudynt/osd-text2.tmp && mv /run/prudynt/osd-text2.tmp /run/pr
 
 位置はどれも自由に変えられる (3 つの違いは既定値だけ)。矩形同士が重なった場合は番号の大きい方が手前。
 上の既定値は prudynt (パッチ) のもので、ファームウェアの SD カードに入っている `prudynt-osd.json`
-(`firmware/sdcard/prudynt-osd.json`) はこれと別のレース向けの配置 (日時の下に MEM/CPU のテキスト、右上に走行図 264×264、
-左下に G ボール 160×160 とその右に速度、右下にロゴ 128×128。`textfile2` は無効) にしてある。
+(`firmware/sdcard/prudynt-osd.json`) はこれと別のレース向けの配置 (日時の下にラップタイム、右上に走行図 264×264、
+左下に G ボール 160×160 とその右に速度、右下にロゴ 128×128。`textfile2` (MEM/CPU のテキスト) は無効) にしてある。
 
 - `/run` は tmpfs なので、何度書き換えてもフラッシュは減らない。**必ず `mv` で置き換える**
   (直接 `>` で書くと、書きかけの内容が一瞬映ることがある)

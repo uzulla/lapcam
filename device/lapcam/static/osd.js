@@ -8,7 +8,7 @@
   const MARGIN = 8;
 
   const LABELS = {
-    burnin: "Date & time", textfile: "Text 1", textfile2: "Text 2", textfile3: "Text 3",
+    burnin: "Date & time", textfile: "Laptime", textfile2: "Text 2", textfile3: "Text 3",
     imagefile: "Logo", imagefile2: "G-ball", imagefile3: "Track map", imagefile4: "Remote camera",
   };
   const ORDER = ["burnin", "textfile", "textfile2", "textfile3", "imagefile", "imagefile2", "imagefile3", "imagefile4"];

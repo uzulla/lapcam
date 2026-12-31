@@ -44,7 +44,7 @@ no_tmp() { [ -z "$(ls "$1" | grep 'lapcam-tmp$')" ] || fail "$2: *.lapcam-tmp le
 echo "1. stock install card"
 C=$(card stock)
 sh "$M" "$C" >/dev/null
-[ "$(listing "$C")" = "README.txt VERSION.txt beacon factory_t31_ZMC6tiIDQN ffmpeg lapcam lapcam.args logo.png osd-feed osd-feed.json prudynt-osd.json thingino-wyze_cam3_t31x_gc2053_atbm6031.bin " ] || fail "stock listing: $(listing "$C")"
+[ "$(listing "$C")" = "README.txt VERSION.txt beacon circuits.json factory_t31_ZMC6tiIDQN ffmpeg lapcam lapcam.args logo.png osd-feed osd-feed.json prudynt-osd.json thingino-wyze_cam3_t31x_gc2053_atbm6031.bin " ] || fail "stock listing: $(listing "$C")"
 [ "$(cat "$C/lapcam.args")" = "-listen :80" ] || fail "lapcam.args"
 grep -q "^lapcam: v9.9.9$" "$C/VERSION.txt" && grep -q "^firmware .*: v9.9.9$" "$C/VERSION.txt" || fail "VERSION.txt: $(cat "$C/VERSION.txt")"
 no_tmp "$C" stock

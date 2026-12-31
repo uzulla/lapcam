@@ -17,6 +17,9 @@
       }
     },
     "textfile": {
+      "template": "{{if .lap.active}}LAP:{{.lap.lap}} {{lpad 7 .lap.current}} L:{{.lap.last}} B:{{.lap.best}}\n{{.lap.history}}{{end}}"
+    },
+    "textfile2": {
       "template": "MEM {{lpad 3 .mem.free_mb}}MB {{bar 12 .mem.used_pct}} {{lpad 3 .mem.used_pct}}%\nCPU {{lpad 5 .cpu.load1}} {{bar 12 .cpu.used_pct}} {{lpad 3 .cpu.used_pct}}%"
     },
     "textfile3": {
@@ -27,6 +30,10 @@
     "cpu": {
       "interval_ms": 1000,
       "type": "cpu"
+    },
+    "lap": {
+      "source": "racebox",
+      "type": "laptimer"
     },
     "mem": {
       "interval_ms": 1000,

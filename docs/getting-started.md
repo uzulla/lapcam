@@ -73,6 +73,17 @@ Wi-Fi の設定を間違えてつながらない時は、本体のボタンを *
 
 ssh が使える個体なら、カードにイメージを置いて `sysupgrade -x /mnt/mmcblk0p1/<イメージ>` でも焼ける (exFAT のカードでもよい)。
 
+### 前からあるカードでラップタイムを出す
+
+設定ファイルは更新で上書きされないので、ラップタイム ([osd-feed.md](osd-feed.md#ラップタイム-circuitsjson-の計測線)) は
+上の手順だけでは出ない。次の 3 つをカードに足す:
+
+1. `circuits.json` を置く (`firmware/sdcard/circuits.json` をカードの一番上にコピーする)
+2. `osd-feed.json` の `sources` に `"lap": { "type": "laptimer", "source": "racebox" }` を足し、`slots` の `textfile` の
+   `template` をラップタイムのもの (osd-feed.md の例) にする。lapcam の OSD タブの Laptime の枠に貼ってもよい
+3. `prudynt-osd.json` の `osd.textfile` を `"cols": 36, "rows": 6, "scale": 2` にする (前の 27 桁 × 2 行のままだと、
+   1 行目のベストが切れて、過去の周が 1 周しか映らない)。`"pos_y": 44` は日時の下に置く位置で、OSD タブで動かせる
+
 ## 純正に戻す
 
 カードの `WYZE_BACKUP_xxxxxx/combined_backup.bin` を `autoupdate-full.bin` の名前でカードに 1 つだけ置き、`autoupdate-full.done` があれば消して、電源を入れる。

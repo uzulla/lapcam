@@ -102,6 +102,14 @@ func main() {
 		sources[name] = src
 		cache.register(name)
 	}
+	// The lap timer gets every datagram of its udp source (loadConfig checked
+	// that it names one)
+	for name, sc := range cfg.Sources {
+		if lt, ok := sources[name].(*lapTimer); ok {
+			u := sources[sc.Source].(*udpSource)
+			u.taps = append(u.taps, lt.feed)
+		}
+	}
 	// Sources that receive rather than fetch (udp) bind now: a port in use
 	// stops us here, with its name, instead of a source that never gets data
 	for _, name := range sourceNames(cfg) {

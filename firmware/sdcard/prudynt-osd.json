@@ -41,18 +41,18 @@
     },
     "textfile": {
       "background_color": "#00000080",
-      "cols": 27,
+      "cols": 36,
       "enabled": true,
       "fill_color": "#ffffffff",
       "outline_color": "#00000000",
       "pos_x": 8,
-      "pos_y": 40,
-      "rows": 2,
-      "scale": 1
+      "pos_y": 44,
+      "rows": 6,
+      "scale": 2
     },
     "textfile2": {
       "background_color": "#00000080",
-      "cols": 24,
+      "cols": 27,
       "enabled": false,
       "fill_color": "#ffffffff",
       "outline_color": "#00000000",

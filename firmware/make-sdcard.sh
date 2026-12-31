@@ -33,7 +33,7 @@
 # osd-feed, beacon (device/*/build.sh) and ffmpeg (firmware/build.sh). Programs
 # and the image are always (re)written; settings already on the card
 # (wpa_supplicant.conf, youtube-relay.json, prudynt-osd.json, osd-feed.json,
-# lapcam.args, logo.png) are kept unless an option says otherwise, so the
+# circuits.json, lapcam.args, logo.png) are kept unless an option says otherwise, so the
 # script also updates a card that is in use. All options are checked before
 # the card is touched, and the markers that make the bootloader or the
 # installer skip the card (autoupdate-full.done, factory_t31_ZMC6tiIDQN.old)
@@ -296,6 +296,7 @@ else
 fi
 keep_or_put "$HERE/sdcard/prudynt-osd.json" prudynt-osd.json
 keep_or_put "$HERE/sdcard/osd-feed.json" osd-feed.json
+keep_or_put "$HERE/sdcard/circuits.json" circuits.json # the lap timer's timing lines (Fuji; add your circuits)
 keep_or_put "$HERE/sdcard/logo.png" logo.png # the team's logo; lapcam's OSD tab replaces it
 put "$HERE/sdcard/README.txt" README.txt
 
