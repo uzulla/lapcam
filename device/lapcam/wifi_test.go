@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestWPAParseRender(t *testing.T) {
@@ -164,5 +166,135 @@ func TestDecodeSSID(t *testing.T) {
 		if name != c.name || isHex != c.isHex || isRaw != c.isRaw {
 			t.Errorf("decodeSSID(%q) = %q %v %v; want %q %v %v", c.in, name, isHex, isRaw, c.name, c.isHex, c.isRaw)
 		}
+	}
+}
+
+func TestParseListNetworks(t *testing.T) {
+	out := "network id / ssid / bssid / flags\n" +
+		"0\tHome\tany\t[CURRENT]\n" +
+		"1\tPit Wi-Fi\tany\t\n" +
+		"2\t\\xe3\\x81\\x82\\xe3\\x81\\x84\tany\t[DISABLED]\n"
+	for ssid, want := range map[string]string{"Home": "0", "Pit Wi-Fi": "1", "あい": "2"} {
+		if id, ok := parseListNetworks(out, ssid); !ok || id != want {
+			t.Errorf("%s: id %q ok %v, want %s", ssid, id, ok, want)
+		}
+	}
+	if _, ok := parseListNetworks(out, "network id / ssid / bssid / flags"); ok {
+		t.Error("the header is not a network")
+	}
+	if _, ok := parseListNetworks(out, "Other"); ok {
+		t.Error("an unknown name was found")
+	}
+}
+
+// fakeWPA - a wpa_supplicant that knows two networks; joined is what a
+// select_network leads to ("" = it never connects)
+type fakeWPA struct {
+	mu     sync.Mutex
+	ssid   string // connected to
+	joined map[string]string
+	calls  []string
+}
+
+func (f *fakeWPA) cli(args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, strings.Join(args, " "))
+	switch args[0] {
+	case "list_networks":
+		return "network id / ssid / bssid / flags\n0\tHome\tany\t[CURRENT]\n1\tPit\tany\t\n", nil
+	case "status":
+		if f.ssid == "" {
+			return "wpa_state=SCANNING\n", nil
+		}
+		return "ssid=" + f.ssid + "\nwpa_state=COMPLETED\n", nil
+	case "select_network":
+		f.ssid = f.joined[args[1]]
+		return "OK\n", nil
+	}
+	return "OK\n", nil
+}
+
+func (f *fakeWPA) called(what string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c == what {
+			return true
+		}
+	}
+	return false
+}
+
+func connectFixture(t *testing.T, f *fakeWPA) *server {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "wpa.conf")
+	conf := "ctrl_interface=/run/wpa_supplicant\n\nnetwork={\n\tssid=\"Home\"\n\tpsk=\"home-pass\"\n\tpriority=1\n}\n\nnetwork={\n\tssid=\"Pit\"\n\tpsk=\"pit-pass1\"\n}\n"
+	if err := os.WriteFile(path, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldConf, oldLock, oldCli, oldWait, oldDelay, oldRenew := wpaConf, wifiAPLock, wpaCli, connectWait, connectDelay, dhcpRenew
+	wpaConf, wifiAPLock, wpaCli = path, filepath.Join(t.TempDir(), "wifi-ap.flock"), f.cli
+	connectWait, connectDelay = 300*time.Millisecond, time.Millisecond
+	dhcpRenew = func() { _, _ = f.cli("(dhcp renew)") }
+	t.Cleanup(func() {
+		wpaConf, wifiAPLock, wpaCli, connectWait, connectDelay, dhcpRenew = oldConf, oldLock, oldCli, oldWait, oldDelay, oldRenew
+	})
+	return &server{sd: t.TempDir(), relay: newRelay(t.TempDir())}
+}
+
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out: %s", what)
+}
+
+func TestWifiConnectJoinsTheChosenNetwork(t *testing.T) {
+	f := &fakeWPA{ssid: "Home", joined: map[string]string{"1": "Pit"}}
+	s := connectFixture(t, f)
+	before, _ := os.ReadFile(wpaConf)
+	if already, err := s.wifiConnect("Home"); err != nil || !already {
+		t.Fatalf("the network it is on: already=%v err=%v", already, err)
+	}
+	if _, err := s.wifiConnect("Nowhere"); err == nil || !strings.Contains(err.Error(), "not a saved network") {
+		t.Fatalf("an unsaved name: %v", err)
+	}
+	if f.called("select_network 0") || f.called("select_network 1") {
+		t.Fatal("nothing must be selected yet")
+	}
+	already, err := s.wifiConnect("Pit")
+	if err != nil || already {
+		t.Fatalf("Pit: already=%v err=%v", already, err)
+	}
+	// once it is connected the other networks are on again
+	waitFor(t, "enable_network all", func() bool { return f.called("select_network 1") && f.called("enable_network all") })
+	// and the address is asked for again: the old one is the other network's
+	waitFor(t, "the DHCP renewal", func() bool { return f.called("(dhcp renew)") })
+	if f.called("reassociate") || s.getWifiNote() != "" {
+		t.Errorf("a switch that worked must not fall back: note %q", s.getWifiNote())
+	}
+	if after, _ := os.ReadFile(wpaConf); string(after) != string(before) {
+		t.Error("the saved list must not change")
+	}
+}
+
+func TestWifiConnectFallsBack(t *testing.T) {
+	f := &fakeWPA{ssid: "Home", joined: map[string]string{}} // Pit is out of range
+	s := connectFixture(t, f)
+	if _, err := s.wifiConnect("Pit"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the fall back", func() bool { return f.called("reassociate") })
+	if !f.called("enable_network all") {
+		t.Error("every network must be on again")
+	}
+	waitFor(t, "the DHCP renewal", func() bool { return f.called("(dhcp renew)") })
+	if note := s.getWifiNote(); !strings.Contains(note, "Could not connect to Pit") {
+		t.Errorf("note %q", note)
 	}
 }

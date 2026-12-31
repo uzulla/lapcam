@@ -153,6 +153,7 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /api/wifi", s.auth(http.HandlerFunc(s.handleWifiGet)))
 	mux.Handle("GET /api/wifi/scan", s.auth(http.HandlerFunc(s.handleWifiScan)))
 	mux.Handle("POST /api/wifi/networks", s.auth(http.HandlerFunc(s.handleWifiSet)))
+	mux.Handle("POST /api/wifi/connect", s.auth(http.HandlerFunc(s.handleWifiConnect)))
 	mux.Handle("GET /api/quality", s.auth(http.HandlerFunc(s.handleQualityGet)))
 	mux.Handle("POST /api/quality", s.auth(http.HandlerFunc(s.handleQualitySet)))
 	mux.Handle("GET /api/recordings", s.auth(http.HandlerFunc(s.handleRecordingsList)))

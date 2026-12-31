@@ -6,6 +6,7 @@ package main
 // the SD card when wifi-from-sd keeps a copy there (device/S37wifi-from-sd:
 // the card's file is applied at boot when it changed), then tells
 // wpa_supplicant to re-read it. Passwords are never sent to the browser.
+// "Connect" joins one saved network now without changing the file.
 
 import (
 	"bufio"
@@ -249,7 +250,8 @@ func (w *wpaFile) render(psks map[string]string) (string, error) {
 	return b.String(), nil
 }
 
-func wpaCli(args ...string) (string, error) {
+// wpaCli - wpa_cli on the camera's Wi-Fi (a variable: tests answer for it)
+var wpaCli = func(args ...string) (string, error) {
 	cli, err := exec.LookPath("wpa_cli")
 	if err != nil {
 		cli = "/usr/sbin/wpa_cli"
@@ -578,6 +580,177 @@ func writeText(path, text string, mode os.FileMode) error {
 	return nil
 }
 
+// --- connect now ---
+
+// connectWait - how long a chosen network gets before the camera goes back
+// to its usual choice; connectDelay lets the answer reach the browser before
+// the camera leaves the Wi-Fi the browser may be on (variables: tests)
+var (
+	connectWait  = 30 * time.Second
+	connectDelay = 300 * time.Millisecond
+)
+
+// dhcpPid - the pid file of the DHCP client the firmware starts for wlan0
+var dhcpPid = "/var/run/udhcpc.wlan0.pid"
+
+// dhcpRenew - make the DHCP client ask again from scratch. It does not
+// notice that wpa_supplicant moved to another network: it keeps the address
+// of the network before until the lease runs out (a day), and the camera
+// cannot be reached over IPv4 on the new one. SIGUSR2 gives the lease up,
+// SIGUSR1 asks for a new one. (A variable: tests.)
+var dhcpRenew = func() {
+	b, err := os.ReadFile(dhcpPid)
+	if err != nil {
+		log.Printf("wifi: no DHCP client to renew: %v", err)
+		return
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		log.Printf("wifi: %s: not a pid: %q", dhcpPid, strings.TrimSpace(string(b)))
+		return
+	}
+	if err := syscall.Kill(pid, syscall.SIGUSR2); err != nil {
+		log.Printf("wifi: DHCP client (pid %d): %v", pid, err)
+		return
+	}
+	time.Sleep(200 * time.Millisecond)
+	if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil {
+		log.Printf("wifi: DHCP client (pid %d): %v", pid, err)
+	}
+}
+
+// ssidBytes - the name as it is on the air
+func (n wifiNet) ssidBytes() string {
+	if n.rawSSID {
+		if b, err := hex.DecodeString(n.SSID); err == nil {
+			return string(b)
+		}
+	}
+	return n.SSID
+}
+
+// parseListNetworks - wpa_cli list_networks: a header line, then
+// "id<TAB>ssid<TAB>bssid<TAB>flags"; the id of the network with this name
+func parseListNetworks(out, ssid string) (id string, ok bool) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) < 2 {
+			continue
+		}
+		if _, err := strconv.Atoi(f[0]); err != nil {
+			continue // the header
+		}
+		if unescapeWPA(f[1]) == ssid {
+			return f[0], true
+		}
+	}
+	return "", false
+}
+
+// wifiConnect - join this saved network now, whatever the priorities say.
+// Only the running wpa_supplicant is told (select_network: the others are
+// off until it is connected); the file and the priorities stay, so after a
+// restart, or when this network goes away, the usual order counts again. If
+// it does not connect within connectWait, every network is on again and the
+// camera picks by priority (wifiConnectWatch). already: it is on it now.
+func (s *server) wifiConnect(ssid string) (already bool, err error) {
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	unlock, err := lockWifi()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if exists("/run/wlan_ap_mode") || exists("/run/portal_mode") {
+		return false, errors.New("the camera is an access point now: it joins the saved networks when its button is held 5 s again, or after a reboot")
+	}
+	w, err := parseWPA(wpaConf)
+	if err != nil {
+		return false, err
+	}
+	var target string
+	found := false
+	for _, n := range w.nets {
+		if n.SSID == ssid {
+			target, found = n.ssidBytes(), true
+		}
+	}
+	if !found {
+		return false, fmt.Errorf("%s is not a saved network (save the list first)", ssid)
+	}
+	out, err := wpaCli("list_networks")
+	if err != nil {
+		return false, fmt.Errorf("wpa_supplicant does not answer: %v", err)
+	}
+	id, ok := parseListNetworks(out, target)
+	if !ok {
+		return false, fmt.Errorf("wpa_supplicant does not know %s yet (save the list again)", ssid)
+	}
+	if c := wifiStatus(); c.State == "COMPLETED" && unescapeWPA(c.SSID) == target {
+		return true, nil
+	}
+	s.setWifiNote("")
+	s.wifiGen++ // a save's undo watch must not take this switch for a failed save
+	gen := s.wifiGen
+	go s.wifiConnectWatch(ssid, target, id, gen)
+	return false, nil
+}
+
+func (s *server) wifiConnectWatch(ssid, target, id string, gen int) {
+	time.Sleep(connectDelay)
+	s.relay.mu.Lock()
+	stale := s.wifiGen != gen
+	var out string
+	var err error
+	if !stale {
+		out, err = wpaCli("select_network", id)
+	}
+	s.relay.mu.Unlock()
+	if stale {
+		return
+	}
+	if err != nil || !strings.Contains(out, "OK") {
+		msg := fmt.Sprintf("Could not switch to %s: wpa_supplicant refused (%v %s).", ssid, err, strings.TrimSpace(out))
+		log.Printf("wifi: %s", msg)
+		s.setWifiNote(msg)
+		_, _ = wpaCli("enable_network", "all")
+		return
+	}
+	log.Printf("wifi: switching to %s", ssid)
+	deadline := time.Now().Add(connectWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(connectWait / 30)
+		if c := wifiStatus(); c.State == "COMPLETED" && unescapeWPA(c.SSID) == target {
+			// the others are on again: nothing changes while this one is
+			// up, and they are there when it goes away
+			_, _ = wpaCli("enable_network", "all")
+			log.Printf("wifi: connected to %s", ssid)
+			dhcpRenew() // the address is still the one of the network before
+			return
+		}
+	}
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if s.wifiGen != gen {
+		return // a save (its reload turned every network on) or another switch came after
+	}
+	unlock, err := lockWifi()
+	if err != nil {
+		log.Printf("wifi: %s did not connect, and the other networks stay off: %v", ssid, err)
+		return
+	}
+	defer unlock()
+	if exists("/run/wlan_ap_mode") {
+		return
+	}
+	_, _ = wpaCli("enable_network", "all")
+	_, _ = wpaCli("reassociate")
+	dhcpRenew() // it may come back on another network than the one it left
+	msg := fmt.Sprintf("Could not connect to %s within %d s (out of range, or a wrong password). The camera went back to its usual choice.", ssid, int(connectWait/time.Second))
+	log.Printf("wifi: %s", msg)
+	s.setWifiNote(msg)
+}
+
 // --- HTTP ---
 
 func (s *server) handleWifiGet(w http.ResponseWriter, r *http.Request) {
@@ -635,4 +808,20 @@ func (s *server) handleWifiSet(w http.ResponseWriter, r *http.Request) {
 		"ok": true, "applied": applied, "empty": len(*body.Networks) == 0,
 		"ap_mode": exists("/run/wlan_ap_mode") || exists("/run/portal_mode"),
 	})
+}
+
+func (s *server) handleWifiConnect(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		SSID string `json:"ssid"`
+	}
+	if err := readJSON(r, &body, 4<<10); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	already, err := s.wifiConnect(body.SSID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already": already, "wait_s": int(connectWait / time.Second)})
 }
