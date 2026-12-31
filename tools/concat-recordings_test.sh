@@ -5,7 +5,8 @@
 # Checks: clips that follow each other become one file, a pause starts a new
 # file, midnight is not a pause, a new day folder is (at a later time of day,
 # and right after midnight days later), GAP, the two ways of naming the
-# output (also for a relative clip dir and for names that collide), and that
+# output (also for a relative clip dir and for names that collide), that a
+# log next to a clip goes along with the output, and that
 # the script does not read its own output. Skipped when ffmpeg is not installed.
 
 set -e
@@ -126,5 +127,29 @@ esac
 a=$(grep -c '^[[:space:]]*ffmpeg ' "$HERE/concat-recordings.sh")
 b=$(grep -c '^[[:space:]]*ffmpeg -nostdin ' "$HERE/concat-recordings.sh")
 [ "$a" -gt 0 ] && [ "$a" -eq "$b" ] || fail "$b of $a ffmpeg calls have -nostdin"
+
+# osd-feed's log next to the first clip of a recording goes along as
+# <output>.csv; a recording without one gets none; with GAP joining two
+# recordings the second log is <output>-2.csv
+L=$T/logs
+for c in 2026/12/01/10-00-00 2026/12/01/10-00-02 2026/12/01/11-00-00 2026/12/01/12-00-00; do
+	clip "$L/$c.mp4"
+done
+printf '# log\nt_ms,utc\n0,\n40,\n' >"$L/2026/12/01/10-00-00.csv"
+printf '# log\nt_ms,utc\n0,\n' >"$L/2026/12/01/12-00-00.csv"
+mkdir "$T/logs-out"
+got=$(run "$L" "$T/logs-out")
+[ "$got" = "2:rec-2026-12-01_10-00-00.mp4 1:rec-2026-12-01_11-00-00.mp4 1:rec-2026-12-01_12-00-00.mp4 " ] || fail "with logs: $got"
+cmp -s "$L/2026/12/01/10-00-00.csv" "$T/logs-out/rec-2026-12-01_10-00-00.csv" || fail "the log of the first recording is not next to its output"
+cmp -s "$L/2026/12/01/12-00-00.csv" "$T/logs-out/rec-2026-12-01_12-00-00.csv" || fail "the log of the third recording is not next to its output"
+[ ! -e "$T/logs-out/rec-2026-12-01_11-00-00.csv" ] || fail "a recording without a log got one"
+grep -q '^log -> .*rec-2026-12-01_10-00-00.csv (2 rows)$' "$T/run.out" || fail "the log line: $(cat "$T/run.out")"
+mkdir "$T/logs-gap"
+got=$(G=7200 run "$L" "$T/logs-gap")
+[ "$got" = "4:rec-2026-12-01_10-00-00.mp4 " ] || fail "logs, joined by GAP: $got"
+cmp -s "$L/2026/12/01/10-00-00.csv" "$T/logs-gap/rec-2026-12-01_10-00-00.csv" || fail "GAP: the first log"
+cmp -s "$L/2026/12/01/12-00-00.csv" "$T/logs-gap/rec-2026-12-01_10-00-00-2.csv" || fail "GAP: the second log is not <output>-2.csv"
+got=$(run "$L/2026/12/01" "$T/one-with-log.mp4" 2>/dev/null) || true
+[ -e "$T/one-with-log-1.csv" ] && [ ! -e "$T/one-with-log-2.csv" ] && [ -e "$T/one-with-log-3.csv" ] || fail "output.mp4 form: logs $(ls "$T" | grep one-with | tr '\n' ' ')"
 
 echo "ok"

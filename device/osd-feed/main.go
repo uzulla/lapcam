@@ -107,7 +107,18 @@ func main() {
 	for name, sc := range cfg.Sources {
 		if lt, ok := sources[name].(*lapTimer); ok {
 			u := sources[sc.Source].(*udpSource)
-			u.taps = append(u.taps, lt.feed)
+			u.taps = append(u.taps, udpTap{fn: lt.feed})
+		}
+	}
+	// The CSV log gets every datagram too, while the camera records
+	var csv *csvLog
+	if cfg.Log != nil && !*once {
+		csv = newCSVLog(cfg.Log, filepath.Dir(*configPath))
+		u := sources[cfg.Log.Source].(*udpSource)
+		u.taps = append(u.taps, udpTap{fn: csv.feed, wanted: csv.wanted})
+		if cfg.Log.Car != "" {
+			u := sources[cfg.Log.Car].(*udpSource)
+			u.taps = append(u.taps, udpTap{fn: csv.feedCar, wanted: csv.wanted})
 		}
 	}
 	// Sources that receive rather than fetch (udp) bind now: a port in use
@@ -203,6 +214,15 @@ func main() {
 	}
 	nslots := len(slots) + len(imgs)
 	log.Printf("osd-feed: %d slots, %d sources, redraw every %v", nslots, len(cfg.Sources), cfg.interval())
+	if csv != nil {
+		log.Printf("csvlog: %s as CSV into %s while the camera records", cfg.Log.Source, csv.dir)
+		done := make(chan struct{})
+		go func() {
+			csv.run(ctx.Done())
+			close(done)
+		}()
+		defer func() { <-done }() // the file is closed before we exit
+	}
 	last := map[string]string{}    // what each slot's file holds (or "error")
 	lastErr := map[string]string{} // last problem reported per slot, once
 	writes := 0

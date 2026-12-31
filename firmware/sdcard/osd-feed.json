@@ -1,5 +1,9 @@
 {
   "interval_ms": 100,
+  "log": {
+    "car": "obd",
+    "source": "racebox"
+  },
   "slots": {
     "imagefile": {
       "fit": "contain",

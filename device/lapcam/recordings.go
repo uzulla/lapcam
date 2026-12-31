@@ -266,6 +266,9 @@ func (s *server) handleRecordingDelete(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		deleted++
+		// osd-feed's log of the recording this clip began goes with it (the
+		// day folder would never get empty otherwise)
+		_ = os.Remove(logOf(full))
 		// empty day/month/year folders go too, except while a recording runs
 		// (its next segment expects today's folder to be there)
 		if active {
@@ -278,6 +281,12 @@ func (s *server) handleRecordingDelete(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted, "skipped": skipped})
+}
+
+// logOf - where osd-feed puts the log (the RaceBox data as CSV) of the
+// recording that began with this clip: next to it, under its name
+func logOf(mp4 string) string {
+	return mp4[:len(mp4)-len(filepath.Ext(mp4))] + ".csv"
 }
 
 // --- zip of several clips ---
@@ -324,6 +333,9 @@ func (s *server) handleZipPrepare(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[full] = true
 		total += fi.Size()
+		if lfi, err := os.Stat(logOf(full)); err == nil && lfi.Mode().IsRegular() {
+			total += lfi.Size() // its log comes along (handleZipGet)
+		}
 		rel, _ := filepath.Rel(root, full) // the cleaned name, never the client's spelling
 		paths = append(paths, filepath.ToSlash(rel))
 	}
@@ -390,6 +402,14 @@ func (s *server) handleZipGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		entries = append(entries, entry{rel: p, f: f, fi: fi})
+		// the log of the recording that began with this clip comes along
+		if lf, err := os.Open(logOf(full)); err == nil {
+			if lfi, err := lf.Stat(); err == nil && lfi.Mode().IsRegular() {
+				entries = append(entries, entry{rel: logOf(p), f: lf, fi: lfi})
+			} else {
+				lf.Close()
+			}
+		}
 	}
 	name := "recordings-" + time.Now().Format("20060102-150405") + ".zip"
 	if len(job.paths) > 0 {

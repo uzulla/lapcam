@@ -15,6 +15,8 @@
 #                  output-1.mp4, output-2.mp4, ...
 # GAP=<seconds> is how far the jump may exceed the clip length before it counts
 # as a pause (default 3: the names are whole seconds and the clips ~60.1 s).
+# A <clip>.csv next to a clip (osd-feed's log of the RaceBox data, written
+# next to the first clip of a recording) is copied to <output>.csv.
 # Clips whose names are not %H-%M-%S.mp4 are never split. Files named
 # rec-*.mp4 under the clip dir are not read: they are this script's own
 # output when the output dir is the clip dir.
@@ -110,6 +112,10 @@ find "$DIR" -name '*.mp4' ! -name 'rec-*.mp4' -print | sort | while IFS= read -r
 	pdur=$dur
 	pdir=$d
 
+	# osd-feed's log of the recording (docs/osd-feed.md), next to its first
+	# clip under the same name: it goes along with the output
+	[ ! -f "${f%.mp4}.csv" ] || printf '%s\n' "${f%.mp4}.csv" >>"$WORK/csv-$s.txt"
+
 	printf "file 'v/%s'\nduration %s\n" "$b" "$dur" >>"$WORK/v-$s.txt"
 	printf "file 'a/%s'\nduration %s\n" "$b" "$dur" >>"$WORK/a-$s.txt"
 done
@@ -132,4 +138,16 @@ while IFS= read -r name; do
 
 	echo "$(grep -c '^file ' "$WORK/v-$s.txt") clips -> $out"
 	ffprobe -v error -show_entries stream=codec_type,duration -of csv=p=0 "$out"
+	# the log(s): <output>.csv; -2, -3, ... when GAP joined several
+	# recordings into this output (each log counts t_ms from its own start)
+	if [ -f "$WORK/csv-$s.txt" ]; then
+		n=0
+		while IFS= read -r c; do
+			n=$((n + 1))
+			log=${out%.mp4}.csv
+			[ "$n" -eq 1 ] || log=${out%.mp4}-$n.csv
+			cp "$c" "$log"
+			echo "log -> $log ($(grep -c '^[0-9]' "$log") rows)"
+		done <"$WORK/csv-$s.txt"
+	fi
 done <"$WORK/sessions"

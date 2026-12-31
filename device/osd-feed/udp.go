@@ -29,7 +29,7 @@ type udpSource struct {
 
 	// called from the reader with every matching datagram, parsed (set before
 	// Start). Without taps nothing is parsed there: see Poll
-	taps []func(Values, time.Time)
+	taps []udpTap
 
 	mu     sync.Mutex
 	raw    []byte    // the latest datagram, not parsed yet (nil: none since the last poll)
@@ -40,6 +40,22 @@ type udpSource struct {
 	latest  Values
 	at      time.Time // when latest arrived (zero: nothing yet)
 	lastErr string
+}
+
+// udpTap - someone who wants every datagram; wanted (optional) says whether
+// it does right now, so that nothing is parsed for a tap that is idle
+type udpTap struct {
+	fn     func(Values, time.Time)
+	wanted func() bool
+}
+
+func (u *udpSource) tapsWanted() bool {
+	for _, t := range u.taps {
+		if t.wanted == nil || t.wanted() {
+			return true
+		}
+	}
+	return false
 }
 
 func newUDPSource(c SourceConfig) (Source, error) {
@@ -90,10 +106,10 @@ func (u *udpSource) read(conn net.PacketConn) {
 		// The lap timer wants every position, not only the one a poll sees:
 		// each datagram is parsed here then (0.5 ms on the camera, 25 a
 		// second). Garbage is left for Poll to report
-		if len(u.taps) > 0 {
+		if u.tapsWanted() {
 			if v, err := u.parse(buf[:n]); err == nil && v != nil {
 				for _, tap := range u.taps {
-					tap(v, now)
+					tap.fn(v, now)
 				}
 			}
 		}

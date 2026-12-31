@@ -23,6 +23,15 @@ type Config struct {
 	ClearOnExit *bool                   `json:"clear_on_exit"` // remove the overlay files on exit (default true)
 	Sources     map[string]SourceConfig `json:"sources"`
 	Slots       map[string]SlotConfig   `json:"slots"`
+	Log         *CSVLogConfig           `json:"log"` // the RaceBox data as a CSV file next to each recording (csvlog.go)
+}
+
+// CSVLogConfig: what goes into the CSV log written while the camera records.
+type CSVLogConfig struct {
+	Source  string   `json:"source"`   // the udp source of the RaceBox data: one row per datagram (required)
+	Car     string   `json:"car"`      // the udp source of the car's values, added as car_* columns (optional)
+	CarKeys []string `json:"car_keys"` // which of the car's values, in column order (default: defaultCarKeys)
+	Dir     string   `json:"dir"`      // the recordings folder (default: recordings next to this file)
 }
 
 // SourceConfig: one data source, polled on its own schedule. Fields other than
@@ -274,7 +283,45 @@ func loadConfig(path string) (*Config, error) {
 			c.Sources[name] = s
 		}
 	}
+	if l := c.Log; l != nil {
+		if from, ok := c.Sources[l.Source]; !ok || from.Type != "udp" {
+			return nil, fmt.Errorf("%s: log: needs \"source\": the name of a udp source (the RaceBox data)", path)
+		}
+		if l.Car != "" {
+			if from, ok := c.Sources[l.Car]; !ok || from.Type != "udp" || l.Car == l.Source {
+				return nil, fmt.Errorf("%s: log: \"car\" must be the name of another udp source (the car's values)", path)
+			}
+		} else if l.CarKeys != nil {
+			return nil, fmt.Errorf("%s: log: car_keys needs \"car\"", path)
+		}
+		if l.Car == "" {
+			l.CarKeys = []string{}
+		}
+		if len(l.CarKeys) > 64 {
+			return nil, fmt.Errorf("%s: log: at most 64 car_keys", path)
+		}
+		seen := map[string]bool{}
+		for _, k := range l.CarKeys {
+			if !csvKey(k) || seen[k] {
+				return nil, fmt.Errorf("%s: log: car_keys: %q: a key is letters, digits and _, and is named once", path, k)
+			}
+			seen[k] = true
+		}
+	}
 	return &c, nil
+}
+
+// csvKey - a name that can stand in a CSV header as it is
+func csvKey(k string) bool {
+	if k == "" || len(k) > 40 {
+		return false
+	}
+	for _, r := range k {
+		if !(r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+			return false
+		}
+	}
+	return true
 }
 
 // checkPictureURL - an absolute http(s) URL with a host
