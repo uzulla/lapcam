@@ -47,7 +47,7 @@ func TestCSVLogRow(t *testing.T) {
 
 	// the car went quiet: its cells are empty, the row stays (the same GPS
 	// time in it: the same t_ms, whenever it arrived)
-	got = string(l.row(flat(t, csvRaceboxJSON), at.Add(2*time.Second)))
+	got = string(l.row(flat(t, csvRaceboxJSON), at.Add(1900*time.Millisecond)))
 	if !strings.HasSuffix(got, ",90,1,,,\n") || !strings.HasPrefix(got, "1234,") {
 		t.Errorf("stale car values: %q", got)
 	}
@@ -115,6 +115,12 @@ func TestCSVLogTimeFollowsGPS(t *testing.T) {
 	want := []int64{100, 1140, 1180, 1220, 1260, 1340, 1340, 1380, 1400, 1440}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("t_ms %v, want %v", got, want)
+	}
+	// "2 s or more" ties again: 1999 ms late is still the old tie, 2000 is not
+	step(gps(60_080), 1480+1999)
+	step(gps(60_120), 1520+2000)
+	if n := len(got); got[n-2] != 1480 || got[n-1] != 3520 {
+		t.Errorf("tied again at exactly 2 s: t_ms %v, want 1480 and 3520", got[n-2:])
 	}
 	// the next recording starts from its own first row
 	t1 := t0.Add(time.Hour)

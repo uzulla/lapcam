@@ -133,7 +133,7 @@ func num(v any) string {
 	return ""
 }
 
-// csvLogReanchor - a row whose GPS time is this far from when it arrived
+// csvLogReanchor - a row whose GPS time is this far (or more) from when it arrived
 // starts a new anchor (the receiver corrected its time, the sender restarted)
 const csvLogReanchor = 2 * time.Second
 
@@ -159,7 +159,7 @@ func (l *csvLog) tMs(v Values, at time.Time) int64 {
 	if valid, _ := v["time_valid"].(bool); valid {
 		if g, err := time.Parse(time.RFC3339Nano, num(v["time"])); err == nil {
 			gps := g.UnixMilli()
-			if d := ms - (gps + l.gpsOff); !l.gpsSet || d > csvLogReanchor.Milliseconds() || d < -csvLogReanchor.Milliseconds() {
+			if d := ms - (gps + l.gpsOff); !l.gpsSet || d >= csvLogReanchor.Milliseconds() || d <= -csvLogReanchor.Milliseconds() {
 				l.gpsOff, l.gpsSet = ms-gps, true
 			}
 			ms = gps + l.gpsOff
