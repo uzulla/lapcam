@@ -152,7 +152,7 @@ cat /tmp/osd-image.raw | ssh root@<camera-ip> 'cat > /run/prudynt/osd-image.tmp 
 `prudyntctl json` で変えた設定は、prudynt の再起動やカメラの再起動で消える。SD カード直下に
 `prudynt-osd.json` を置いておくと、常駐スクリプト `osd-config` (ファームウェアの `S93osd-config`) が自動で送り直す
 (ストリームキーの `youtube-relay.json` と同じく **SD → `/etc/prudynt-osd.json`** の順で探す)。lapcam の OSD タブと
-Picture (反転) が書くのもこのファイル。
+Picture (反転)、beacon の `image` 指令 ([beacon.md](beacon.md#指令)) が書くのもこのファイル。
 
 ```json
 {
@@ -203,7 +203,7 @@ Picture (反転) が書くのもこのファイル。
 ### 映像の設定 (上下・左右の反転など): `image`
 
 カメラを逆さに付けた時の反転なども、同じファイルの `image` に書けば起動のたびに反映される。lapcam の Camera タブの
-Picture (左右反転・上下反転) が書くのがこれ:
+Picture (左右反転・上下反転) と、beacon の `image` 指令 (dongle のスマホのページなど) が書くのがこれ:
 
 ```json
 {
@@ -219,7 +219,7 @@ Picture (左右反転・上下反転) が書くのがこれ:
 - `osd` が無く `image` だけのファイルでもよい
 - ファイルから消しても (SD を抜いても) **元には戻さない**。prudynt が再起動するまで (カメラの再起動を含む) その値のまま。
   すぐ戻したい時は `false` を書く
-- `/etc/prudynt.json` に保存された反転と、このファイルの `image` は、**後から変えた方が勝つ**。lapcam は SD のファイルにしか
+- `/etc/prudynt.json` に保存された反転と、このファイルの `image` は、**後から変えた方が勝つ**。lapcam と beacon は SD のファイルにしか
   書かないので普段は関係ないが、Thingino の Web UI (uhttpd の個体) の「Save configuration to file」や手での編集で
   `/etc/prudynt.json` が書き換わった時に効く:
   - `/etc/prudynt.json` が書き換わると (prudynt が今の設定を全部書くので、反転以外を保存した時も含む)、`osd-config` は

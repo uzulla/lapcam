@@ -18,6 +18,8 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,8 +27,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -67,6 +71,9 @@ type commander struct {
 	// osdConfig - the SD card's prudynt-osd.json, where the image command
 	// keeps the flips ("" = nowhere: they last until prudynt restarts)
 	osdConfig string
+	// etcConfig - prudynt's own settings file (/etc/prudynt.json), only
+	// looked at (see seenEtc)
+	etcConfig string
 	// recent - the last few successful results, to answer a resent command.
 	// No lock: only serveCommands' single goroutine calls handle. Running
 	// commands concurrently would need one.
@@ -200,7 +207,7 @@ func (c *commander) image(raw json.RawMessage) (any, error) {
 	if json.Unmarshal([]byte(ans), &parsed) != nil || len(parsed) == 0 {
 		return nil, fmt.Errorf("prudynt did not accept %s (answer: %q)", body, strings.TrimSpace(ans))
 	}
-	if err := saveImage(c.osdConfig, want); err != nil {
+	if err := saveImage(c.osdConfig, c.etcConfig, want); err != nil {
 		log.Printf("image: applied, but not saved: %v", err)
 		parsed["saved"], parsed["save_error"] = false, err.Error()
 	} else {
@@ -209,14 +216,17 @@ func (c *commander) image(raw json.RawMessage) (any, error) {
 	return parsed, nil
 }
 
+// osdNoteName - osd-config's note on the "image" section it last sent
+const osdNoteName = ".osd-config-image"
+
 // saveImage - puts the flips into the "image" section of prudynt-osd.json,
 // leaving the rest of the file as it is (rewritten with sorted keys, as the
-// lapcam Web UI writes it). Through a temporary file and a rename, so that
-// osd-config never reads half a file. Without a file there is nowhere to keep
+// lapcam Web UI writes it). Without a file there is nowhere to keep
 // them: nothing on this card sends settings to prudynt, so none is made.
 // The Web UI writes the same file; nothing keeps the two from writing at the
-// same moment (the later one wins, with what it read before).
-func saveImage(path string, want map[string]bool) error {
+// same moment (each writes a whole file of its own, and the later one wins
+// with what it read before).
+func saveImage(path, etcConfig string, want map[string]bool) error {
 	if path == "" {
 		return errors.New("no settings file given (-sd)")
 	}
@@ -239,22 +249,94 @@ func saveImage(path string, want map[string]bool) error {
 		}
 	}
 	if !changed {
-		return nil
+		return seenEtc(filepath.Join(filepath.Dir(path), osdNoteName), etcConfig)
 	}
 	cfg["image"] = img
 	out, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
+	return replaceFile(path, append(out, '\n'))
+}
+
+// seenEtc - for a flip the file already holds. prudynt may have had another
+// value all the same: something else set it since. If that was a save in
+// Thingino's Web UI (which writes /etc/prudynt.json), osd-config takes the
+// save for the later word and does not send the file's section after a
+// restart. Its note next to the file (.osd-config-image: file=, etc=, host=,
+// fw=) is how it tells: etc= is what /etc/prudynt.json looked like when the
+// section was last sent (device/osd-config). This command is the later word
+// now, so the note's etc= is moved to the file as it is at this moment: the
+// section is sent after the next restart, and a save made after this still
+// wins. No note: the section is sent anyway.
+func seenEtc(note, etcConfig string) error {
+	b, err := os.ReadFile(note)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	now := "etc=" + etcSum(etcConfig)
+	lines := strings.Split(string(b), "\n")
+	found, same := false, false
+	for i, l := range lines {
+		if strings.HasPrefix(l, "etc=") && !found {
+			found, same = true, l == now
+			lines[i] = now
+		}
+	}
+	if !found || same {
+		return nil
+	}
+	return replaceFile(note, []byte(strings.Join(lines, "\n")))
+}
+
+// etcSum - osd-config's etc_sum: the md5 of /etc/prudynt.json and its mtime
+// in seconds ("-" when it cannot be read)
+func etcSum(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "-"
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "-"
+	}
+	sum := md5.Sum(b)
+	return hex.EncodeToString(sum[:]) + "-" + fmt.Sprint(fi.ModTime().Unix())
+}
+
+// replaceFile - the file's new content, through a temporary file next to it
+// and a rename. The temporary file has a name of its own (the Web UI writes
+// the same file through "<path>.new"; sharing that name would let the two
+// write into each other's file). Flushed before the rename and after it: the
+// exFAT card is not flushed on its own for a while, and a reset in that time
+// has left an empty prudynt-osd.json before (see json-osd-text.cgi).
+func replaceFile(path string, content []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".beacon-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(content)
+	if err == nil {
+		err = f.Chmod(0o644)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
+	syscall.Sync()
 	return nil
 }
 

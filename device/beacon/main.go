@@ -99,6 +99,7 @@ func main() {
 				status:    func(from net.IP) Message { return statusFor(host, build, from) },
 				prudynt:   prudyntctl,
 				osdConfig: filepath.Join(*sd, "prudynt-osd.json"),
+				etcConfig: "/etc/prudynt.json",
 			})
 		}
 	}

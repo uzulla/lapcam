@@ -111,9 +111,14 @@ lapcam-9793              192.168.11.29   ok     {"image":{"vflip":false},"saved"
 - **変更は残る**。prudynt に送ったあと、同じ値を SD の `prudynt-osd.json` の `image.vflip` / `image.hflip` に書く
   (lapcam の画面の反転ボタンと同じ場所)。prudynt の再起動 (カメラの再起動を含む) の後は、osd-config がそのファイルの設定を送り直す
   - 書くのはこの 2 つの値だけで、ファイルの他の設定は変えない (ファイルは書き直すので、キーの並びと字下げは変わる)。値が同じなら書かない
+    (その時は、隣にある osd-config の控え `.osd-config-image` の `etc=` を今の `/etc/prudynt.json` に合わせる。Thingino の Web UI で
+    設定を保存した後でも、次の再起動でこのファイルの反転が送られるようにするため。この指令の後に Web UI で保存すれば、そちらが勝つ。
+    [osd.md](osd.md#映像の設定-上下左右の反転など-image))
+  - 一時ファイル (`prudynt-osd.json.beacon-…`) に書いて SD カードに書き出してから置き換える
   - 結果の `saved` が `false` の時は、映像は反転したが保存できていない (`save_error` に理由)。次の prudynt の再起動で元に戻る。
     `prudynt-osd.json` が無い・JSON として読めない時がこれにあたる (ファイルは作らない、読めないファイルには触らない)
-  - lapcam の画面と同時に変えると、後から書いた方が残る
+  - lapcam の画面と同時に変えると、後から書いた方が残る (先に書いた方の変更は消えることがある)
+  - `image` に反転以外の値 (`brightness` など) もあれば、osd-config はそれも一緒に送り直す (ファイルの `image` が変わった時の、いつもの動き)
 - 反転するのは映像だけで、OSD (文字・ロゴ) の位置や向きは変わらない
 - 決まった指令しか実行しない (シェルのコマンドは受け付けない。書くファイルは上の 2 つの値だけ)。知らない指令や引数にはエラーを返す
 - 実行した指令はログに残る (`logread | grep beacon`: `Command from 192.168.11.6: image {"vflip":"toggle"} -> ok`)。`ping` は残さない

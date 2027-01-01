@@ -135,8 +135,8 @@ func TestImageCommandSaves(t *testing.T) {
 	if osd, _ := m["osd"].(map[string]any); osd["enabled"] != true || osd["text"] != `a "b"` {
 		t.Errorf("osd: %v", m["osd"])
 	}
-	if _, err := os.Stat(path + ".new"); err == nil {
-		t.Error("the temporary file is still there")
+	if left, _ := os.ReadDir(filepath.Dir(path)); len(left) != 1 {
+		t.Errorf("temporary files left behind: %v", left)
 	}
 
 	// A file without "image" gets one
@@ -147,7 +147,16 @@ func TestImageCommandSaves(t *testing.T) {
 		t.Errorf("image: %v", img)
 	}
 
-	// The same value again: the file is not rewritten
+	// The same value again: the file is not rewritten, and osd-config's note
+	// is brought up to /etc/prudynt.json as it is now (so that a save made
+	// there before this command does not keep the section from being sent
+	// after the next restart, while one made after it still does)
+	note := filepath.Join(filepath.Dir(path), ".osd-config-image")
+	etc := filepath.Join(t.TempDir(), "prudynt.json")
+	os.WriteFile(etc, []byte("{}\n"), 0o644)
+	os.Chtimes(etc, time.Unix(1700000000, 0), time.Unix(1700000000, 0))
+	c.etcConfig = etc
+	os.WriteFile(note, []byte("file=/sd/prudynt-osd.json|abc\netc=old-1\nhost=02:00\nfw=ciao\n"), 0o644)
 	before, _ := os.Stat(path)
 	os.Chtimes(path, before.ModTime().Add(-time.Hour), before.ModTime().Add(-time.Hour))
 	before, _ = os.Stat(path)
@@ -157,6 +166,16 @@ func TestImageCommandSaves(t *testing.T) {
 	}
 	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) {
 		t.Error("the file was rewritten for the same value")
+	}
+	// md5 of "{}\n" and the mtime, as osd-config's etc_sum writes it
+	if b, _ := os.ReadFile(note); string(b) != "file=/sd/prudynt-osd.json|abc\netc=8a80554c91d9fca8acb82f023de02f11-1700000000\nhost=02:00\nfw=ciao\n" {
+		t.Errorf("note: %q", b)
+	}
+	// No note: none is made
+	os.Remove(note)
+	answer(t, c, `{"type":"lapcam-command","v":1,"id":"d2","cmd":"image","args":{"hflip":false}}`)
+	if _, err := os.Stat(note); err == nil {
+		t.Error("a note was made")
 	}
 
 	// A file that is not JSON is left alone; the flip still happens
