@@ -267,6 +267,29 @@ func TestCSVLogConfig(t *testing.T) {
 }
 
 // a tap that is idle costs no parsing
+func TestClockConfig(t *testing.T) {
+	dir := t.TempDir()
+	load := func(clock string) (*Config, error) {
+		p := filepath.Join(dir, "osd-feed.json")
+		os.WriteFile(p, []byte(`{"slots":{"textfile":{"template":"x"}},"sources":{"racebox":{"type":"udp","listen":":0"},"cpu":{"type":"cpu"}},"clock":`+clock+`}`), 0o644)
+		return loadConfig(p)
+	}
+	if c, err := load(`{"source":"racebox"}`); err != nil || c.Clock == nil {
+		t.Errorf("clock from a udp source: %v", err)
+	}
+	if c, err := load(`{"source":"racebox","min_diff_s":86400}`); err != nil || newClockSync(c.Clock).minDiff != 24*time.Hour {
+		t.Errorf("min_diff_s of a day: %v", err)
+	}
+	if c, err := load(`null`); err != nil || c.Clock != nil {
+		t.Errorf("no clock: %v", err)
+	}
+	for _, bad := range []string{`{}`, `{"source":"cpu"}`, `{"source":"nope"}`, `{"source":"racebox","min_diff_s":0.2}`, `{"source":"racebox","min_diff_s":-1}`, `{"source":"racebox","min_diff_s":1e10}`, `{"source":"racebox","min_diff_s":86401}`} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("clock %s: accepted", bad)
+		}
+	}
+}
+
 func TestUDPTapsWanted(t *testing.T) {
 	on := false
 	u := &udpSource{taps: []udpTap{{fn: func(Values, time.Time) {}, wanted: func() bool { return on }}}}

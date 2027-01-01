@@ -121,6 +121,12 @@ func main() {
 			u.taps = append(u.taps, udpTap{fn: csv.feedCar, wanted: csv.wanted})
 		}
 	}
+	// The camera's clock from GPS, when it is off (no NTP at a circuit)
+	if cfg.Clock != nil && !*once {
+		u := sources[cfg.Clock.Source].(*udpSource)
+		u.taps = append(u.taps, udpTap{fn: newClockSync(cfg.Clock).feed})
+		log.Printf("clock: set from the GPS time of %s when it is off", cfg.Clock.Source)
+	}
 	// Sources that receive rather than fetch (udp) bind now: a port in use
 	// stops us here, with its name, instead of a source that never gets data
 	for _, name := range sourceNames(cfg) {
