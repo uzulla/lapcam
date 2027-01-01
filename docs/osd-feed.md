@@ -465,7 +465,7 @@ UDP で流しているものをカメラ側で保存するので、SD カード�
 ```
 
 ```text
-# lapcam log (osd-feed). One row per RaceBox data message received over UDP while the camera records, t_ms = ms since the recording started
+# lapcam log (osd-feed). One row per RaceBox data message received over UDP while the camera records, t_ms = ms since the recording started (spaced by the GPS time of the rows)
 # ...
 t_ms,utc,fix,sats,lat,lon,alt_m,speed_kmh,heading_deg,hacc_m,acc_x,acc_y,acc_z,gyro_x,gyro_y,gyro_z,batt,charging,car_rpm,car_speed_kmh,...
 94,2026-12-31T09:40:35.240Z,3,14,35.3722789,138.9269493,580.456,100.00,51.12345,0.512,0.012,-0.345,1.001,0.12,-3.45,6.78,90,1,3250,99.5,...
@@ -480,7 +480,11 @@ t_ms,utc,fix,sats,lat,lon,alt_m,speed_kmh,heading_deg,hacc_m,acc_x,acc_y,acc_z,g
 - **ファイル**: 録画 1 回につき 1 本。その録画の最初の MP4 と同じフォルダ・同じ名前で、拡張子が `.csv`
   (`recordings/2026/12/31/16-14-12.csv`。名前は prudynt が録画中に置く `/run/prudynt/mp4ctl-ch*.active` の `path=` から取る)。
   1 分ごとに MP4 が替わっても CSV は続く。最初の行が届いた時に作るので、RaceBox のデータが来ていない録画には作られない。同じ名前が既にあれば `-2`、`-3` を付ける
-- **`t_ms`** は録画が始まって (上の印のファイルができて) からの経過ミリ秒。行の時刻はデータグラムがカメラに届いた時。カメラの時計ではなく
+- **`t_ms`** は録画が始まって (上の印のファイルができて) からの経過ミリ秒。**行の間隔は、行の中の GPS の時刻 (`utc`) の間隔と同じ** (25 件/秒なら 40 ms ずつ)。
+  Wi-Fi はデータグラムをまとめて届ける (数件が数 ms のうちに届き、次は 80〜90 ms 後) ので、届いた時刻をそのまま書くと、ビューアが `t_ms` から
+  速度の変化 (加速度) を計算できない (2027-01-01 の実走のログで、前後 / 左右の G が出なかった)。GPS の時刻を持つ最初の行で 2 つの時計を
+  結び、そこからは GPS の時刻のとおりに進める。だから映像とは、その 1 件が届くのに遅れた分だけずれる (実測で普通 0.1 秒、最大 0.3 秒ほど)。
+  GPS の時刻がまだ無い行は届いた時刻。GPS の時刻と届いた時刻が 2 秒以上離れたら結び直す。`t_ms` は戻らない。カメラの時計ではなく
   経過時間で数えるので、録画中に時計が合わされても (起動直後の NTP) 飛ばない。時刻は `utc` (RaceBox の GPS の時刻) を見る
 - **録画しているかは 0.1 秒ごとに見る。** 録画の印が 2 秒見えなければ終わりとしてファイルを閉じる。印が消えた後に届いた行は書かない
 - **1 秒ごとにカードへ書き切る** (flush と fsync)。電源が急に切れても、失うのは最後の 1 秒ほど

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,9 +45,10 @@ func TestCSVLogRow(t *testing.T) {
 		t.Errorf("%d cells in the row, %d in the header", n+1, h+1)
 	}
 
-	// the car went quiet: its cells are empty, the row stays
-	got = string(l.row(flat(t, csvRaceboxJSON), at.Add(2*time.Second)))
-	if !strings.HasSuffix(got, ",90,1,,,\n") || !strings.HasPrefix(got, "3234,") {
+	// the car went quiet: its cells are empty, the row stays (the same GPS
+	// time in it: the same t_ms, whenever it arrived)
+	got = string(l.row(flat(t, csvRaceboxJSON), at.Add(1900*time.Millisecond)))
+	if !strings.HasSuffix(got, ",90,1,,,\n") || !strings.HasPrefix(got, "1234,") {
 		t.Errorf("stale car values: %q", got)
 	}
 
@@ -67,8 +69,8 @@ func TestCSVLogRow(t *testing.T) {
 		}
 	}
 	// a string with a separator must not shift the columns
-	got = string(l.row(flat(t, `{"type":"racebox","time":"a,b","time_valid":true,"fix":3}`), at))
-	if !strings.HasPrefix(got, "1234,,3,") {
+	got = string(l.row(flat(t, `{"type":"racebox","time":"a,b","time_valid":true,"fix":3}`), at.Add(2*time.Second)))
+	if !strings.HasPrefix(got, "3234,,3,") {
 		t.Errorf("a comma in a value: %q", got)
 	}
 }
@@ -83,6 +85,49 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
+}
+
+// Wi-Fi delivers the datagrams in bursts; t_ms is spaced by the GPS time in
+// them, or a viewer cannot take the change of the speed over it (the log of
+// 2027-01-01: gaps of 0-10 ms and 80-90 ms for data that is 40 ms apart).
+func TestCSVLogTimeFollowsGPS(t *testing.T) {
+	l := newCSVLog(&CSVLogConfig{Source: "racebox"}, t.TempDir())
+	t0 := time.Now()
+	l.start.Store(&t0)
+	gps := func(ms int) Values {
+		return Values{"time_valid": true, "time": time.Date(2027, 1, 1, 3, 0, 0, ms*1e6, time.UTC).Format("2006-01-02T15:04:05.000000000Z")}
+	}
+	var got []int64
+	step := func(v Values, arrivedMs int) {
+		got = append(got, l.tMs(v, t0.Add(time.Duration(arrivedMs)*time.Millisecond)))
+	}
+	step(Values{"time_valid": false, "time": nil}, 100) // no GPS time yet: when it arrived
+	step(gps(0), 1140)                                  // the first with one ties the clocks
+	step(gps(40), 1143)                                 // a burst: three within 5 ms
+	step(gps(80), 1145)
+	step(gps(120), 1290) // then late
+	step(gps(200), 1292) // one datagram lost
+	step(gps(160), 1293) // out of order: never back
+	step(gps(240), 1330)
+	// the receiver's time jumps (a correction, a restart): tied again
+	step(gps(60_000), 1400)
+	step(gps(60_040), 1490)
+	want := []int64{100, 1140, 1180, 1220, 1260, 1340, 1340, 1380, 1400, 1440}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("t_ms %v, want %v", got, want)
+	}
+	// "2 s or more" ties again: 1999 ms late is still the old tie, 2000 is not
+	step(gps(60_080), 1480+1999)
+	step(gps(60_120), 1520+2000)
+	if n := len(got); got[n-2] != 1480 || got[n-1] != 3520 {
+		t.Errorf("tied again at exactly 2 s: t_ms %v, want 1480 and 3520", got[n-2:])
+	}
+	// the next recording starts from its own first row
+	t1 := t0.Add(time.Hour)
+	l.start.Store(&t1)
+	if ms := l.tMs(gps(70_000), t1.Add(50*time.Millisecond)); ms != 50 {
+		t.Errorf("a new recording: t_ms %d, want 50", ms)
+	}
 }
 
 func TestCSVLogFollowsTheRecording(t *testing.T) {
