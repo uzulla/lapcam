@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -195,6 +196,7 @@ type lapTimer struct {
 	laps       int     // laps timed
 	lastMs     int64
 	bestMs     int64
+	bestLap    int   // which lap the best was (the first one, when laps tie)
 	deltaCs    int64 // last lap against the best before it, 1/100 s
 	hasDelta   bool
 	flashUntil time.Time
@@ -297,7 +299,7 @@ func (l *lapTimer) findNear(lat, lon float64) {
 // choose - another circuit (or none): its laps start from nothing
 func (l *lapTimer) choose(c *Circuit) {
 	l.cur = c
-	l.started, l.laps, l.lastMs, l.bestMs, l.hasDelta, l.flashUntil = false, 0, 0, 0, false, time.Time{}
+	l.started, l.laps, l.lastMs, l.bestMs, l.bestLap, l.hasDelta, l.flashUntil = false, 0, 0, 0, 0, false, time.Time{}
 	l.hist = nil
 }
 
@@ -406,7 +408,7 @@ func (l *lapTimer) crossed(c *Circuit, t float64, at time.Time) {
 		l.deltaCs = centis(l.lastMs) - centis(l.bestMs)
 	}
 	if l.bestMs == 0 || l.lastMs < l.bestMs {
-		l.bestMs = l.lastMs
+		l.bestMs, l.bestLap = l.lastMs, l.laps
 	}
 	l.startT = t
 	l.flashUntil = at.Add(l.showLast)
@@ -464,13 +466,29 @@ func (l *lapTimer) Poll(context.Context) (Values, error) {
 		}
 		v["flash"] = now.Before(l.flashUntil)
 	}
-	// "history": the latest laps, newest first, one a line: "#12 1:23.45"
+	// "history": the latest laps, newest first, one a line, each against the
+	// best: "#12 1:23.45 +0.47", the best itself "#09 1:22.98 BEST". The best
+	// stays: once it is older than these laps it is the line below them.
 	var h strings.Builder
-	for i := len(l.hist) - 1; i >= 0; i-- {
+	line := func(lap int, ms int64) {
 		if h.Len() > 0 {
 			h.WriteByte('\n')
 		}
-		fmt.Fprintf(&h, "#%d %s", l.laps-(len(l.hist)-1-i), fmtLap(l.hist[i]))
+		// the lap numbers zero-padded to the widest (two digits at least), so
+		// that the times line up: "#03"
+		fmt.Fprintf(&h, "#%0*d %s ", max(2, len(strconv.Itoa(l.laps))), lap, fmtLap(ms))
+		if lap == l.bestLap {
+			h.WriteString("BEST")
+		} else {
+			h.WriteString(fmtDelta(centis(ms) - centis(l.bestMs)))
+		}
+	}
+	oldest := l.laps - len(l.hist) + 1
+	for i := len(l.hist) - 1; i >= 0; i-- {
+		line(oldest+i, l.hist[i])
+	}
+	if len(l.hist) > 0 && l.bestLap > 0 && l.bestLap < oldest {
+		line(l.bestLap, l.bestMs)
 	}
 	v["history"] = h.String()
 	// "time": the one to show big - the lap just finished for a few seconds
