@@ -294,8 +294,11 @@ func loadConfig(path string) (*Config, error) {
 		if from, ok := c.Sources[k.Source]; !ok || from.Type != "udp" {
 			return nil, fmt.Errorf("%s: clock: needs \"source\": the name of a udp source (the RaceBox data)", path)
 		}
-		if k.MinDiffS < 0 || (k.MinDiffS > 0 && k.MinDiffS < 1) {
-			return nil, fmt.Errorf("%s: clock: min_diff_s must be 1 or more (the time arrives over Wi-Fi, a few tenths of a second late)", path)
+		// 0: the default. The upper end keeps the value inside what a
+		// time.Duration holds (beyond it the conversion wraps to a negative
+		// threshold, and every datagram looks "off")
+		if k.MinDiffS != 0 && !(k.MinDiffS >= 1 && k.MinDiffS <= 86400) {
+			return nil, fmt.Errorf("%s: clock: min_diff_s must be from 1 to 86400 (the time arrives over Wi-Fi, a few tenths of a second late)", path)
 		}
 	}
 	if l := c.Log; l != nil {

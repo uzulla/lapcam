@@ -26,8 +26,9 @@ const (
 
 type clockSync struct {
 	minDiff time.Duration
-	now     func() time.Time      // the camera's clock
-	set     func(time.Time) error // sets it
+	now     func() time.Time              // the camera's clock
+	set     func(time.Time) error         // sets it
+	since   func(time.Time) time.Duration // how long ago a datagram arrived (monotonic)
 
 	n     int           // datagrams in a row that were off by minDiff or more
 	first time.Duration // the difference the first of them told
@@ -35,7 +36,7 @@ type clockSync struct {
 }
 
 func newClockSync(c *ClockConfig) *clockSync {
-	s := &clockSync{minDiff: 2 * time.Second, now: time.Now, set: setSystemClock}
+	s := &clockSync{minDiff: 2 * time.Second, now: time.Now, set: setSystemClock, since: time.Since}
 	if c.MinDiffS > 0 {
 		s.minDiff = time.Duration(c.MinDiffS * float64(time.Second))
 	}
@@ -88,11 +89,15 @@ func (s *clockSync) feed(v Values, at time.Time) {
 		return
 	}
 	s.n, s.hold = 0, at.Add(clockSyncRetry)
+	// The GPS time of this datagram plus how long ago it arrived (by the
+	// monotonic clock), not the camera's clock plus the difference: if NTP
+	// sets the clock between our two readings of it, that sum is wrong by
+	// NTP's whole step, and the pause above keeps us from noticing
 	was := s.now().Round(0)
-	to := was.Add(diff)
+	to := gps.Add(s.since(at))
 	if err := s.set(to); err != nil {
 		log.Printf("clock: cannot set the camera's clock from GPS: %v", err)
 		return
 	}
-	log.Printf("clock: set from GPS: %s (was %s, %+.1f s)", to.UTC().Format("2006-01-02 15:04:05Z"), was.UTC().Format("2006-01-02 15:04:05Z"), diff.Seconds())
+	log.Printf("clock: set from GPS: %s (was %s, %+.1f s)", to.UTC().Format("2006-01-02 15:04:05Z"), was.UTC().Format("2006-01-02 15:04:05Z"), to.Sub(was).Seconds())
 }

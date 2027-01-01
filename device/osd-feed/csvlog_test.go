@@ -277,10 +277,13 @@ func TestClockConfig(t *testing.T) {
 	if c, err := load(`{"source":"racebox"}`); err != nil || c.Clock == nil {
 		t.Errorf("clock from a udp source: %v", err)
 	}
+	if c, err := load(`{"source":"racebox","min_diff_s":86400}`); err != nil || newClockSync(c.Clock).minDiff != 24*time.Hour {
+		t.Errorf("min_diff_s of a day: %v", err)
+	}
 	if c, err := load(`null`); err != nil || c.Clock != nil {
 		t.Errorf("no clock: %v", err)
 	}
-	for _, bad := range []string{`{}`, `{"source":"cpu"}`, `{"source":"nope"}`, `{"source":"racebox","min_diff_s":0.2}`, `{"source":"racebox","min_diff_s":-1}`} {
+	for _, bad := range []string{`{}`, `{"source":"cpu"}`, `{"source":"nope"}`, `{"source":"racebox","min_diff_s":0.2}`, `{"source":"racebox","min_diff_s":-1}`, `{"source":"racebox","min_diff_s":1e10}`, `{"source":"racebox","min_diff_s":86401}`} {
 		if _, err := load(bad); err == nil {
 			t.Errorf("clock %s: accepted", bad)
 		}
