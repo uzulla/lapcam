@@ -26,6 +26,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -44,6 +45,7 @@ func main() {
 	port := flag.Int("port", 47474, "UDP port to broadcast to")
 	interval := flag.Duration("interval", 5*time.Second, "time between messages")
 	cmdPort := flag.Int("command-port", 47475, "UDP port to take commands on (0: take none)")
+	sd := flag.String("sd", "/mnt/mmcblk0p1", "SD card mount: the image command keeps the flips in its prudynt-osd.json")
 	once := flag.Bool("once", false, "print each interface's message once to stdout and exit")
 	toSyslog := flag.Bool("syslog", false, "log to the syslog (logread) instead of stderr; the init script sets this")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -93,9 +95,10 @@ func main() {
 			defer cc.Close()
 			log.Printf("Taking commands on port %d (from anyone on the LAN: docs/beacon.md)", *cmdPort)
 			go serveCommands(cc, &commander{
-				host:    host,
-				status:  func(from net.IP) Message { return statusFor(host, build, from) },
-				prudynt: prudyntctl,
+				host:      host,
+				status:    func(from net.IP) Message { return statusFor(host, build, from) },
+				prudynt:   prudyntctl,
+				osdConfig: filepath.Join(*sd, "prudynt-osd.json"),
 			})
 		}
 	}

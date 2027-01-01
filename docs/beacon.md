@@ -100,18 +100,22 @@ go -C tools/beacon-send run . -host lapcam-9793 ping                 # ブロー
 ```
 
 ```text
-lapcam-9793              192.168.11.29   ok     {"image":{"vflip":false}}
+lapcam-9793              192.168.11.29   ok     {"image":{"vflip":false},"saved":true}
 ```
 
 | 指令 | 引数 | 動作 |
 |---|---|---|
 | `ping` | なし | 今の状態を返す (ブロードキャストと同じ内容。`seq` は 0) |
-| `image` | `vflip` / `hflip` に `true` / `false` / `toggle` (1 つでも両方でも) | 映像の上下 (`vflip`) / 左右 (`hflip`) の反転を変える。`toggle` は今の値を prudynt に聞いて逆にする。結果は prudynt の答え |
+| `image` | `vflip` / `hflip` に `true` / `false` / `toggle` (1 つでも両方でも) | 映像の上下 (`vflip`) / 左右 (`hflip`) の反転を変える。`toggle` は今の値を prudynt に聞いて逆にする。変えた値は SD カードに保存する。結果は prudynt の答えと、保存できたか (`saved`) |
 
-- 変更は**その場だけ**。prudynt の再起動 (カメラの再起動を含む) で、SD の `prudynt-osd.json` の `image` の設定に戻る
-  (osd-config が送り直す)。SD のファイルは書き換えない。逆に、`prudynt-osd.json` の `image` を書き換えると、osd-config がそちらを送って上書きする
+- **変更は残る**。prudynt に送ったあと、同じ値を SD の `prudynt-osd.json` の `image.vflip` / `image.hflip` に書く
+  (lapcam の画面の反転ボタンと同じ場所)。prudynt の再起動 (カメラの再起動を含む) の後は、osd-config がそのファイルの設定を送り直す
+  - 書くのはこの 2 つの値だけで、ファイルの他の設定は変えない (ファイルは書き直すので、キーの並びと字下げは変わる)。値が同じなら書かない
+  - 結果の `saved` が `false` の時は、映像は反転したが保存できていない (`save_error` に理由)。次の prudynt の再起動で元に戻る。
+    `prudynt-osd.json` が無い・JSON として読めない時がこれにあたる (ファイルは作らない、読めないファイルには触らない)
+  - lapcam の画面と同時に変えると、後から書いた方が残る
 - 反転するのは映像だけで、OSD (文字・ロゴ) の位置や向きは変わらない
-- 決まった指令しか実行しない (シェルのコマンドやファイルの書き込みは受け付けない)。知らない指令や引数にはエラーを返す
+- 決まった指令しか実行しない (シェルのコマンドは受け付けない。書くファイルは上の 2 つの値だけ)。知らない指令や引数にはエラーを返す
 - 実行した指令はログに残る (`logread | grep beacon`: `Command from 192.168.11.6: image {"vflip":"toggle"} -> ok`)。`ping` は残さない
 - `beacon-send` は返事が無ければ 0.7 秒後に同じ指令をもう一度送る。カメラは同じ送り主の同じ `id` で成功した指令を 2 度実行せず、
   前の結果を返す (`toggle` が 2 回効いて元に戻ることは無い)。失敗した指令 (prudynt が止まっていた、など) は何も変えていないので、
@@ -140,7 +144,7 @@ lapcam-9793              192.168.11.29   ok     {"image":{"vflip":false}}
 結果は、送ってきたアドレスとポートに返す:
 
 ```json
-{"type":"lapcam-command-result","v":1,"id":"5f2c9a01d4e3b7c8","host":"lapcam-9793","cmd":"image","ok":true,"result":{"image":{"vflip":false}}}
+{"type":"lapcam-command-result","v":1,"id":"5f2c9a01d4e3b7c8","host":"lapcam-9793","cmd":"image","ok":true,"result":{"image":{"vflip":false},"saved":true}}
 {"type":"lapcam-command-result","v":1,"id":"...","host":"lapcam-9793","cmd":"reboot","ok":false,"error":"unknown command \"reboot\" (known: ping, image)"}
 ```
 
@@ -157,6 +161,7 @@ SD カードに `beacon.args` を置くと、その 1 行目をオプション�
 | `-port` | `47474` | 送り先の UDP ポート。受け取る側も `-port` を合わせる |
 | `-interval` | `5s` | 送る間隔 (1 秒以上) |
 | `-command-port` | `47475` | 指令を待つ UDP ポート。`0` で指令を受け付けない |
+| `-sd` | `/mnt/mmcblk0p1` | SD カードの場所。`image` の指令が反転を保存する `prudynt-osd.json` をここから探す |
 
 手で試す: `/mnt/mmcblk0p1/beacon -once` (各インターフェースの JSON を 1 回だけ画面に出して終わる。送りはしない)。
 
@@ -167,8 +172,8 @@ SD カードに `beacon.args` を置くと、その 1 行目をオプション�
   共用の Wi-Fi に繋ぐ時に状態を知られたくなければ止める
 - 受け取ったものは、送り主を確かめられない (同じ LAN の誰でも同じ形の JSON を送れる)。表示や目安に使い、
   これを根拠に危ない操作をしない
-- **指令も送り主を確かめない。同じ LAN にいる誰でも、映像を反転させられる** (暗号化も認証もしない、と決めた。
-  できることを決まった指令に絞り、変更をその場だけにしているのはそのため)。共用の Wi-Fi に繋ぐ時は
+- **指令も送り主を確かめない。同じ LAN にいる誰でも、映像を反転させられ、その反転は再起動しても残る** (暗号化も認証もしない、と決めた。
+  できることを決まった指令に絞り、書き換えるのを反転の 2 つの値だけにしているのはそのため)。共用の Wi-Fi に繋ぐ時は
   `beacon.args` に `-command-port 0` を書いて受け付けを止める
 - 負荷: 実測でメモリ (RSS) 約 3MB。送るたびに `/proc` を読み、`wpa_cli` を 1 回起動する
 

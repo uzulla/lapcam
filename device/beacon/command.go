@@ -4,12 +4,14 @@ package main
 // (tools/beacon-send sends them) and answers each one to its sender.
 //
 // Nothing checks who sent a command: anyone on the same LAN can send one.
-// So only the fixed commands below exist (no shell, no file writes), and
-// what they change lasts only until prudynt restarts (the SD card's
-// prudynt-osd.json is not touched; osd-config sends its settings again then).
+// So only the fixed commands below exist (no shell), and the only thing they
+// write is the two flips, into image.vflip / image.hflip of the SD card's
+// prudynt-osd.json, so that a flip outlasts a restart of prudynt (osd-config
+// sends that file's settings again then). The lapcam Web UI keeps its flip
+// the same way.
 //
 //	{"type":"lapcam-command","v":1,"id":"5f2c...","cmd":"image","args":{"vflip":"toggle"}}
-//	-> {"type":"lapcam-command-result","v":1,"id":"5f2c...","host":"ing-wyze-cam3-9793","cmd":"image","ok":true,"result":{"image":{"vflip":false}}}
+//	-> {"type":"lapcam-command-result","v":1,"id":"5f2c...","host":"ing-wyze-cam3-9793","cmd":"image","ok":true,"result":{"image":{"vflip":false},"saved":true}}
 //
 // "host" in a command limits it to the camera of that name (for a command
 // sent as a broadcast); without it, every camera that gets it runs it.
@@ -21,6 +23,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -61,6 +64,9 @@ type commander struct {
 	status func(from net.IP) Message
 	// prudynt - sends a JSON request to prudynt, returns its answer
 	prudynt func(ctx context.Context, body string) (string, error)
+	// osdConfig - the SD card's prudynt-osd.json, where the image command
+	// keeps the flips ("" = nowhere: they last until prudynt restarts)
+	osdConfig string
 	// recent - the last few successful results, to answer a resent command.
 	// No lock: only serveCommands' single goroutine calls handle. Running
 	// commands concurrently would need one.
@@ -147,7 +153,10 @@ func (c *commander) run(cmd Command, from *net.UDPAddr) (any, error) {
 var imageKeys = map[string]bool{"vflip": true, "hflip": true}
 
 // image - {"vflip": true | false | "toggle", "hflip": ...}. A toggle asks
-// prudynt for the current value first. The result is prudynt's answer.
+// prudynt for the current value first. The result is prudynt's answer, plus
+// "saved": whether the flips are now in prudynt-osd.json too (if not,
+// "save_error" says why; the picture is flipped all the same, so the command
+// still succeeded and a resend must not run it again).
 func (c *commander) image(raw json.RawMessage) (any, error) {
 	var args map[string]any
 	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil || len(args) == 0 {
@@ -191,7 +200,62 @@ func (c *commander) image(raw json.RawMessage) (any, error) {
 	if json.Unmarshal([]byte(ans), &parsed) != nil || len(parsed) == 0 {
 		return nil, fmt.Errorf("prudynt did not accept %s (answer: %q)", body, strings.TrimSpace(ans))
 	}
+	if err := saveImage(c.osdConfig, want); err != nil {
+		log.Printf("image: applied, but not saved: %v", err)
+		parsed["saved"], parsed["save_error"] = false, err.Error()
+	} else {
+		parsed["saved"] = true
+	}
 	return parsed, nil
+}
+
+// saveImage - puts the flips into the "image" section of prudynt-osd.json,
+// leaving the rest of the file as it is (rewritten with sorted keys, as the
+// lapcam Web UI writes it). Through a temporary file and a rename, so that
+// osd-config never reads half a file. Without a file there is nowhere to keep
+// them: nothing on this card sends settings to prudynt, so none is made.
+// The Web UI writes the same file; nothing keeps the two from writing at the
+// same moment (the later one wins, with what it read before).
+func saveImage(path string, want map[string]bool) error {
+	if path == "" {
+		return errors.New("no settings file given (-sd)")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(b, &cfg); err != nil || cfg == nil {
+		return fmt.Errorf("%s: not a JSON object", path)
+	}
+	img, _ := cfg["image"].(map[string]any)
+	if img == nil {
+		img = map[string]any{}
+	}
+	changed := false
+	for k, v := range want {
+		if cur, ok := img[k].(bool); !ok || cur != v {
+			img[k], changed = v, true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	cfg["image"] = img
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // imageValue - the current value of one flip, asked with a null (prudynt

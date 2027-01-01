@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,104 @@ func TestImageCommand(t *testing.T) {
 	r, _ = answer(t, c, `{"type":"lapcam-command","v":1,"id":"b","cmd":"image","args":{"vflip":true,"hflip":false}}`)
 	if !r.OK || f.image["vflip"] != true || f.image["hflip"] != false {
 		t.Errorf("set: %+v, %v", r, f.image)
+	}
+}
+
+// The flips go into prudynt-osd.json's "image" too, and nothing else in the
+// file changes.
+func TestImageCommandSaves(t *testing.T) {
+	c, _ := newTestCommander()
+	path := filepath.Join(t.TempDir(), "prudynt-osd.json")
+	c.osdConfig = path
+	read := func() map[string]any {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("not JSON: %s", b)
+		}
+		return m
+	}
+	result := func(r Result) map[string]any {
+		t.Helper()
+		m, _ := r.Result.(map[string]any)
+		if !r.OK || m == nil {
+			t.Fatalf("%+v", r)
+		}
+		return m
+	}
+
+	// No file: applied, not saved, and no file is made
+	r, _ := answer(t, c, `{"type":"lapcam-command","v":1,"id":"a","cmd":"image","args":{"vflip":"toggle"}}`)
+	if m := result(r); m["saved"] != false || m["save_error"] == nil {
+		t.Errorf("no file: %v", m)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("a settings file was made")
+	}
+
+	os.WriteFile(path, []byte(`{"osd":{"enabled":true,"text":"a \"b\""},"image":{"vflip":true,"brightness":120}}`), 0o644)
+	r, _ = answer(t, c, `{"type":"lapcam-command","v":1,"id":"b","cmd":"image","args":{"vflip":"toggle","hflip":true}}`)
+	if m := result(r); m["saved"] != true || m["save_error"] != nil {
+		t.Errorf("saved: %v", m)
+	}
+	m := read()
+	img, _ := m["image"].(map[string]any)
+	// vflip was false after the first toggle, so this one makes it true
+	if img["vflip"] != true || img["hflip"] != true || img["brightness"] != float64(120) {
+		t.Errorf("image: %v", img)
+	}
+	if osd, _ := m["osd"].(map[string]any); osd["enabled"] != true || osd["text"] != `a "b"` {
+		t.Errorf("osd: %v", m["osd"])
+	}
+	if _, err := os.Stat(path + ".new"); err == nil {
+		t.Error("the temporary file is still there")
+	}
+
+	// A file without "image" gets one
+	os.WriteFile(path, []byte(`{"osd":{"enabled":true}}`), 0o644)
+	r, _ = answer(t, c, `{"type":"lapcam-command","v":1,"id":"c","cmd":"image","args":{"hflip":false}}`)
+	result(r)
+	if img, _ := read()["image"].(map[string]any); len(img) != 1 || img["hflip"] != false {
+		t.Errorf("image: %v", img)
+	}
+
+	// The same value again: the file is not rewritten
+	before, _ := os.Stat(path)
+	os.Chtimes(path, before.ModTime().Add(-time.Hour), before.ModTime().Add(-time.Hour))
+	before, _ = os.Stat(path)
+	r, _ = answer(t, c, `{"type":"lapcam-command","v":1,"id":"d","cmd":"image","args":{"hflip":false}}`)
+	if m := result(r); m["saved"] != true {
+		t.Errorf("same value: %v", m)
+	}
+	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("the file was rewritten for the same value")
+	}
+
+	// A file that is not JSON is left alone; the flip still happens
+	os.WriteFile(path, []byte(`{"osd":`), 0o644)
+	r, _ = answer(t, c, `{"type":"lapcam-command","v":1,"id":"e","cmd":"image","args":{"hflip":true}}`)
+	if m := result(r); m["saved"] != false || m["save_error"] == nil {
+		t.Errorf("broken file: %v", m)
+	}
+	if b, _ := os.ReadFile(path); string(b) != `{"osd":` {
+		t.Errorf("broken file changed: %s", b)
+	}
+
+	// prudynt refusing: nothing is written
+	os.WriteFile(path, []byte(`{"image":{"vflip":false}}`), 0o644)
+	c2, f2 := newTestCommander()
+	c2.osdConfig = path
+	f2.down = true
+	r, _ = answer(t, c2, `{"type":"lapcam-command","v":1,"id":"f","cmd":"image","args":{"vflip":true}}`)
+	if r.OK {
+		t.Errorf("prudynt down: %+v", r)
+	}
+	if b, _ := os.ReadFile(path); string(b) != `{"image":{"vflip":false}}` {
+		t.Errorf("written though prudynt was down: %s", b)
 	}
 }
 
