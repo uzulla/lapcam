@@ -23,7 +23,7 @@ func flat(t *testing.T, s string) Values {
 func TestCSVLogRow(t *testing.T) {
 	l := newCSVLog(&CSVLogConfig{Source: "racebox", Car: "obd", CarKeys: []string{"rpm", "speed_kmh", "oil_c"}}, t.TempDir())
 	t0 := time.Unix(1_800_000_000, 0)
-	l.start.Store(t0.UnixNano())
+	l.start.Store(&t0)
 	head := l.header()
 	if want := csvLogHead + ",car_rpm,car_speed_kmh,car_oil_c\n"; !strings.HasSuffix(head, want) {
 		t.Errorf("header ends %q", head[len(head)-80:])
@@ -160,6 +160,12 @@ func TestCSVLogFollowsTheRecording(t *testing.T) {
 		if ms := strings.SplitN(r, ",", 2)[0]; len(ms) == 0 || len(ms) > 4 || ms[0] == '-' {
 			t.Errorf("t_ms counts from the start of the recording: %q", r)
 		}
+	}
+	// t_ms is elapsed time, not the difference of two clock readings: the
+	// camera's clock is set after boot, while it already records (a log of
+	// 2027-01-01 jumped by 32 days in its 19th row)
+	if t0 := l.start.Load(); t0 == nil || !strings.Contains(t0.String(), " m=") {
+		t.Errorf("the start of the recording has no monotonic reading: %v", t0)
 	}
 	if m, _ := filepath.Glob(filepath.Join(rec, "2026/12/31/*.csv")); len(m) != 1 {
 		t.Errorf("one log per recording: %v", m)
