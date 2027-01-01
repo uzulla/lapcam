@@ -48,8 +48,11 @@ type csvLog struct {
 	carKeys []string // keys of the car source, in column order
 	poll    time.Duration
 
-	recording atomic.Bool  // read by the taps: nothing is parsed for us otherwise
-	start     atomic.Int64 // UnixNano of the start of this recording
+	recording atomic.Bool // read by the taps: nothing is parsed for us otherwise
+	// the start of this recording. It carries Go's monotonic reading (made
+	// from time.Now, never from a file time), so that t_ms is elapsed time:
+	// the camera's clock is set after boot, often while it already records
+	start atomic.Pointer[time.Time]
 
 	carMu sync.Mutex
 	car   Values
@@ -125,7 +128,11 @@ func num(v any) string {
 
 func (l *csvLog) row(v Values, at time.Time) []byte {
 	b := make([]byte, 0, 256)
-	b = strconv.AppendInt(b, (at.UnixNano()-l.start.Load())/1e6, 10)
+	var ms int64
+	if t0 := l.start.Load(); t0 != nil {
+		ms = at.Sub(*t0).Milliseconds()
+	}
+	b = strconv.AppendInt(b, ms, 10)
 	cell := func(s string) { b = append(append(b, ','), s...) }
 	utc := ""
 	if valid, _ := v["time_valid"].(bool); valid {
@@ -280,13 +287,17 @@ func (l *csvLog) run(stop <-chan struct{}) {
 			since, mp4 := l.recordingSince()
 			switch {
 			case !since.IsZero() && !l.recording.Load():
-				// a clock set while it records (NTP after the start) can put
-				// the flag in the future or far in the past: t_ms counts
-				// from now then
-				if d := now.Sub(since); d < 0 || d > time.Minute {
-					since = now
+				// how long it has been recording already: the age of the flag.
+				// A clock set between the flag and now makes that age
+				// meaningless (negative or huge): t_ms counts from now then
+				age := now.Sub(since)
+				if age < 0 || age > time.Minute {
+					age, since = 0, now
 				}
-				l.start.Store(since.UnixNano())
+				// now minus the age, not the flag's time: only a time made
+				// from now has the monotonic reading (see start)
+				t0 := now.Add(-age)
+				l.start.Store(&t0)
 				// next to the first MP4 of this recording, under its name;
 				// prudynt's own naming when the flag does not say
 				path = filepath.Join(l.dir, since.Format("2006/01/02/15-04-05.csv"))
