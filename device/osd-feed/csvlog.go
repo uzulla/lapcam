@@ -54,6 +54,13 @@ type csvLog struct {
 	// the camera's clock is set after boot, often while it already records
 	start atomic.Pointer[time.Time]
 
+	// t_ms follows the GPS time of the rows (see tMs). Only the udp reader
+	// (feed) touches these.
+	gpsFor *time.Time // the recording (its start) gpsOff and lastMs belong to
+	gpsOff int64      // t_ms minus the GPS time (ms), set by the first row that has one
+	gpsSet bool
+	lastMs int64
+
 	carMu sync.Mutex
 	car   Values
 	carAt time.Time
@@ -126,13 +133,48 @@ func num(v any) string {
 	return ""
 }
 
+// csvLogReanchor - a row whose GPS time is this far from when it arrived
+// starts a new anchor (the receiver corrected its time, the sender restarted)
+const csvLogReanchor = 2 * time.Second
+
+// tMs - t_ms of a row: ms since the recording started.
+//
+// Rows are spaced by the GPS time in them, not by when they arrived: Wi-Fi
+// delivers the 25 datagrams a second in bursts (several within a few ms, then
+// nothing for 80-90 ms), and a viewer that takes the change of the speed over
+// t_ms gets nonsense from arrival times. The first row with a GPS time ties
+// the two clocks together (so t_ms is off against the video by how late that
+// one datagram was: 0.1 s typically, up to about 0.3 s measured); from there
+// t_ms advances exactly as the GPS time does. Rows without a GPS time (no fix
+// yet) keep their arrival time. t_ms never goes back.
+func (l *csvLog) tMs(v Values, at time.Time) int64 {
+	t0 := l.start.Load()
+	if t0 == nil {
+		return 0
+	}
+	if l.gpsFor != t0 {
+		l.gpsFor, l.gpsSet, l.lastMs = t0, false, 0
+	}
+	ms := at.Sub(*t0).Milliseconds()
+	if valid, _ := v["time_valid"].(bool); valid {
+		if g, err := time.Parse(time.RFC3339Nano, num(v["time"])); err == nil {
+			gps := g.UnixMilli()
+			if d := ms - (gps + l.gpsOff); !l.gpsSet || d > csvLogReanchor.Milliseconds() || d < -csvLogReanchor.Milliseconds() {
+				l.gpsOff, l.gpsSet = ms-gps, true
+			}
+			ms = gps + l.gpsOff
+		}
+	}
+	if ms < l.lastMs {
+		ms = l.lastMs
+	}
+	l.lastMs = ms
+	return ms
+}
+
 func (l *csvLog) row(v Values, at time.Time) []byte {
 	b := make([]byte, 0, 256)
-	var ms int64
-	if t0 := l.start.Load(); t0 != nil {
-		ms = at.Sub(*t0).Milliseconds()
-	}
-	b = strconv.AppendInt(b, ms, 10)
+	b = strconv.AppendInt(b, l.tMs(v, at), 10)
 	cell := func(s string) { b = append(append(b, ','), s...) }
 	utc := ""
 	if valid, _ := v["time_valid"].(bool); valid {
@@ -191,7 +233,7 @@ func msUTC(s string) string {
 
 func (l *csvLog) header() string {
 	var b strings.Builder
-	b.WriteString("# lapcam log (osd-feed). One row per RaceBox data message received over UDP while the camera records, t_ms = ms since the recording started\n")
+	b.WriteString("# lapcam log (osd-feed). One row per RaceBox data message received over UDP while the camera records, t_ms = ms since the recording started (spaced by the GPS time of the rows)\n")
 	b.WriteString("# lat/lon: deg, alt: m (MSL), speed: km/h, heading: deg, hacc: m, acc: G (RaceBox axes), gyro: deg/s, batt: % (RaceBox Mini) or V (RaceBox Micro)\n")
 	if len(l.carKeys) > 0 {
 		b.WriteString("# car_*: the car's values (lapcam-dongle), the newest at that moment; empty while the car sends none\n")
