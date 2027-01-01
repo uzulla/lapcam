@@ -27,3 +27,5 @@
 !.claude/skills/
 .DS_Store
 tmp/
+# python3 firmware/fatextract_test.py leaves this (a build with it is marked -dirty)
+__pycache__/

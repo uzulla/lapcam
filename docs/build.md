@@ -12,7 +12,8 @@ Thingino のソース木 `thingino-firmware/` は**このリポジトリの直�
 # 実機と同じコミット (BUILD_ID ciao+da40db6 の da40db6)。リリースは master ではなく ciao ブランチから作られている
 git clone --branch ciao https://github.com/themactep/thingino-firmware
 cd thingino-firmware
-git checkout da40db6
+git checkout -B ciao da40db6         # 手元の ciao ブランチをこのコミットに置く (上流の ciao は先へ進んでいる。prepare.sh は
+                                     # 「ciao が別のコミットにある」と止まる: BUILD_ID は ブランチ名+ハッシュ で、ciao+da40db6 でないと実機が弾く)
 git submodule update --init          # buildroot をピン位置で checkout
 
 # 公式ビルダーイメージと DL キャッシュ
