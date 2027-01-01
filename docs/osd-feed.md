@@ -83,6 +83,7 @@ device/install-osd-feed.sh root@<camera-ip>       # SD にバイナリと (無�
 | `interval_ms` | 描く間隔 (既定 250、下限 100)。prudynt 側がファイルを見るのは 100ms ごとなので、それより短くしても速くならない |
 | `clear_on_exit` | 終了時にスロットのファイルを消す (既定 true) |
 | `log` | 録画中、RaceBox のデータを CSV で録画の隣に書き出す ([下記](#録画中のログ-csv))。`source` (RaceBox の `udp` source の名前。必須)、`car` (車の値の `udp` source の名前。書けば `car_*` の列が付く)、`car_keys` (車のどの値を、どの順で列にするか)、`dir` (録画フォルダ。普通は書かない) |
+| `clock` | ネットワーク (NTP) が無い所で、カメラの時計を RaceBox の GPS の時刻で合わせる ([下記](#カメラの時計を-gps-で合わせる))。`source` (RaceBox の `udp` source の名前。必須)、`min_diff_s` (時計がこの秒数以上ずれている時だけ合わせる。既定 2、1 以上)。付属の設定では有効 |
 | `sources.<名前>` | データ源。`type` と `interval_ms` (取得間隔、既定 1000)、type ごとの項目 (下表)。名前はテンプレートから `.<名前>.<キー>` で参照する |
 | `slots.imagefile` 〜 `slots.imagefile4` | 画像スロット ([osd.md](osd.md#画像-ロゴなど-を重ねる-osdimagefile))。4 枚は別々に置ける (ロゴ、G ボール、走行図、リモートカメラ)。`png` (SD カード上の透過 PNG) か `url` (JPEG / PNG を取ってくる URL。[下記](#リモートカメラ-url-から取る画像)。`interval_ms` で取得間隔)、`fit` (`contain` = 縮めて収める・拡大はしない・中央配置、`none` = そのまま中央に置き、はみ出た分は切る。既定 `contain`)、`png_box` (PNG を置く場所 `{"x","y","width","height"}`。既定はスロット全体)、`gball` ([G ボール](#racebox-の-g-ボールと速度))、`track` ([走行図](#racebox-の-gps-から走行図))。`png`、`url`、`gball`、`track` の少なくとも 1 つが要る (`png` と `url` は同時には書けない)。`width` / `height` / `path` は普通は書かない (prudynt から読む) |
 | `slots.<スロット>` | `textfile` / `textfile2` / `textfile3`。`template` は Go の text/template (lapcam の OSD タブのテキスト枠で編集するのがこれ)。`path` / `cols` / `rows` は普通は書かない: 起動時と以後 30 秒ごとに prudynt から読んで追従する (OSD タブで大きさを変えれば 30 秒以内に切る幅も変わる。prudynt が答えない時は docs/osd.md の既定値)。**ここに書いた値は prudynt の値より常に優先される**ので、OSD タブで変えたのに反映されない時はここに古い値が残っていないか見る |
@@ -503,6 +504,27 @@ t_ms,utc,fix,sats,lat,lon,alt_m,speed_kmh,heading_deg,hacc_m,acc_x,acc_y,acc_z,g
   PC でつなぐ `tools/concat-recordings.sh` は CSV を出力の隣に `rec-….csv` として写す ([recording.md](recording.md#1-本につなぐ-toolsconcat-recordingssh))
 - **前からあるカード**では `osd-feed.json` に `log` が無いので書かれない。使うには `osd-feed.json` に上の `log` の行を足して
   `service restart osd-feed` (`car` を書くなら、その名前の `udp` source が `sources` にあること。無ければ起動時にエラーになる)
+
+### カメラの時計を GPS で合わせる
+
+カメラは電源を切ると時計が止まり、次に入れた時は古い時刻から始まる (NTP で合うまで)。サーキットにはネットワークが無いので、
+そのままだと映像の日時も録画のフォルダ名も古い日付になる。`clock` を書くと、RaceBox の GPS の時刻でカメラの時計を合わせる。
+
+```json
+"clock": { "source": "racebox" }
+```
+
+- **合わせるのは、時計が `min_diff_s` (既定 2 秒) 以上ずれている時だけ。** NTP が効いていれば時計は合っているので何もしない
+  (ネットワークがあるかは調べない)。合わせた後 1 分は合わせ直さない
+- **使う時刻**: RaceBox が「確かな時刻」と言っているもの (`time_valid`。`time_confirmed` を送る機器ではそれも true)。続けて 5 件が
+  同じずれを示した時に合わせる (1 件だけの遅れたデータや壊れたデータでは動かさない)
+- **精度**: データが Wi-Fi で届く遅れの分、0.1〜0.3 秒ほど遅れる。日時の表示とファイル名には足りる
+- **合った瞬間に映像の日時が飛ぶ。** 録画は起動直後に始まり、RaceBox が時刻を得るのはその後なので、**最初の 1 分のファイルは古い日付の
+  フォルダに入る** (NTP で合う時と同じ)。次のファイルからは正しい日付になる。`tools/concat-recordings.sh` は日付が飛んだ所で録画を
+  分けるので、最初の 1 分が別の出力になる
+- ラップタイム (GPS の時刻で計る) と CSV ログ (経過時間と GPS の時刻で数える) は、時計が飛んでも変わらない
+- ログ: `clock: set from GPS: 2027-01-01 03:00:00Z (was 2026-11-29 06:12:55Z, +2840825.0 s)`
+- **前からあるカード**: `osd-feed.json` に上の 1 行を足す (`racebox` は RaceBox の `udp` source の名前)。無ければ今までどおり合わせない
 
 ### 外部データを足す
 

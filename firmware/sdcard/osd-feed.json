@@ -1,4 +1,7 @@
 {
+  "clock": {
+    "source": "racebox"
+  },
   "interval_ms": 100,
   "log": {
     "car": "obd",

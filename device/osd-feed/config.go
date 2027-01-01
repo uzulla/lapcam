@@ -23,7 +23,14 @@ type Config struct {
 	ClearOnExit *bool                   `json:"clear_on_exit"` // remove the overlay files on exit (default true)
 	Sources     map[string]SourceConfig `json:"sources"`
 	Slots       map[string]SlotConfig   `json:"slots"`
-	Log         *CSVLogConfig           `json:"log"` // the RaceBox data as a CSV file next to each recording (csvlog.go)
+	Log         *CSVLogConfig           `json:"log"`   // the RaceBox data as a CSV file next to each recording (csvlog.go)
+	Clock       *ClockConfig            `json:"clock"` // the camera's clock from the RaceBox's GPS time (clocksync.go)
+}
+
+// ClockConfig: setting the camera's clock from GPS when it is off.
+type ClockConfig struct {
+	Source   string  `json:"source"`     // the udp source with the RaceBox data
+	MinDiffS float64 `json:"min_diff_s"` // only when the clock is off by this much (default 2)
 }
 
 // CSVLogConfig: what goes into the CSV log written while the camera records.
@@ -281,6 +288,14 @@ func loadConfig(path string) (*Config, error) {
 				s.IntervalMs = 100
 			}
 			c.Sources[name] = s
+		}
+	}
+	if k := c.Clock; k != nil {
+		if from, ok := c.Sources[k.Source]; !ok || from.Type != "udp" {
+			return nil, fmt.Errorf("%s: clock: needs \"source\": the name of a udp source (the RaceBox data)", path)
+		}
+		if k.MinDiffS < 0 || (k.MinDiffS > 0 && k.MinDiffS < 1) {
+			return nil, fmt.Errorf("%s: clock: min_diff_s must be 1 or more (the time arrives over Wi-Fi, a few tenths of a second late)", path)
 		}
 	}
 	if l := c.Log; l != nil {
