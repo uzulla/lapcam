@@ -504,7 +504,7 @@ func TestLapTimerHistory(t *testing.T) {
 		l.crossed(c, tm, at)
 	}
 	v, _ := l.Poll(context.Background())
-	if want := "#3 1:24.10 +1.08\n#2 1:23.02 BEST\n#1 1:25.77 +2.75"; v["history"] != want {
+	if want := "#03 1:24.10 +1.08\n#02 1:23.02 BEST\n#01 1:25.77 +2.75"; v["history"] != want {
 		t.Errorf("history %q, want %q", v["history"], want)
 	}
 	// a lap as fast as the best: the first one stays the best
@@ -513,7 +513,7 @@ func TestLapTimerHistory(t *testing.T) {
 		l.crossed(c, tm, at)
 	}
 	v, _ = l.Poll(context.Background())
-	if want := "#9 1:23.00 +0.02\n#8 1:25.00 +2.02\n#7 1:24.00 +1.02\n#6 1:23.45 +0.47\n#5 1:22.98 BEST"; v["history"] != want {
+	if want := "#09 1:23.00 +0.02\n#08 1:25.00 +2.02\n#07 1:24.00 +1.02\n#06 1:23.45 +0.47\n#05 1:22.98 BEST"; v["history"] != want {
 		t.Errorf("history %q, want %q", v["history"], want)
 	}
 	// the best is older than the five laps shown: it stays, below them
@@ -521,7 +521,7 @@ func TestLapTimerHistory(t *testing.T) {
 	tm += 90000
 	l.crossed(c, tm, at)
 	v, _ = l.Poll(context.Background())
-	if want := "#10 1:30.00 +7.02\n#9  1:23.00 +0.02\n#8  1:25.00 +2.02\n#7  1:24.00 +1.02\n#6  1:23.45 +0.47\n#5  1:22.98 BEST"; v["history"] != want {
+	if want := "#10 1:30.00 +7.02\n#09 1:23.00 +0.02\n#08 1:25.00 +2.02\n#07 1:24.00 +1.02\n#06 1:23.45 +0.47\n#05 1:22.98 BEST"; v["history"] != want {
 		t.Errorf("history %q, want %q", v["history"], want)
 	}
 	l.choose(nil)

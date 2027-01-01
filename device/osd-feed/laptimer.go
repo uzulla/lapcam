@@ -467,15 +467,16 @@ func (l *lapTimer) Poll(context.Context) (Values, error) {
 		v["flash"] = now.Before(l.flashUntil)
 	}
 	// "history": the latest laps, newest first, one a line, each against the
-	// best: "#12 1:23.45 +0.47", the best itself "#9 1:22.98 BEST". The best
+	// best: "#12 1:23.45 +0.47", the best itself "#09 1:22.98 BEST". The best
 	// stays: once it is older than these laps it is the line below them.
 	var h strings.Builder
 	line := func(lap int, ms int64) {
 		if h.Len() > 0 {
 			h.WriteByte('\n')
 		}
-		// the lap numbers as wide as the widest, so that the times line up
-		fmt.Fprintf(&h, "#%-*d %s ", len(strconv.Itoa(l.laps)), lap, fmtLap(ms))
+		// the lap numbers zero-padded to the widest (two digits at least), so
+		// that the times line up: "#03"
+		fmt.Fprintf(&h, "#%0*d %s ", max(2, len(strconv.Itoa(l.laps))), lap, fmtLap(ms))
 		if lap == l.bestLap {
 			h.WriteString("BEST")
 		} else {
