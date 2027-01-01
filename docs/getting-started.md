@@ -81,7 +81,7 @@ ssh が使える個体なら、カードにイメージを置いて `sysupgrade 
 1. `circuits.json` を置く (`firmware/sdcard/circuits.json` をカードの一番上にコピーする)
 2. `osd-feed.json` の `sources` に `"lap": { "type": "laptimer", "source": "racebox" }` を足し、`slots` の `textfile` の
    `template` をラップタイムのもの (osd-feed.md の例) にする。lapcam の OSD タブの Laptime の枠に貼ってもよい
-3. `prudynt-osd.json` の `osd.textfile` を `"cols": 36, "rows": 6, "scale": 2` にする (前の 27 桁 × 2 行のままだと、
+3. `prudynt-osd.json` の `osd.textfile` を `"cols": 36, "rows": 7, "scale": 2` にする (前の 27 桁 × 2 行のままだと、
    1 行目のベストが切れて、過去の周が 1 周しか映らない)。`"pos_y": 44` は日時の下に置く位置で、OSD タブで動かせる
 
 ## 純正に戻す
