@@ -21,6 +21,29 @@ func flat(t *testing.T, s string) Values {
 	return v
 }
 
+// the default car columns end with the gear, which the dongle sends as a
+// string ("3", "N")
+func TestCSVLogDefaultCarKeysGear(t *testing.T) {
+	l := newCSVLog(&CSVLogConfig{Source: "racebox", Car: "obd"}, t.TempDir())
+	t0 := time.Unix(1_800_000_000, 0)
+	l.start.Store(&t0)
+	if head := l.header(); !strings.HasSuffix(head, ",car_fuel_l,car_batt_v,car_gear\n") {
+		t.Errorf("header ends %q", head[len(head)-60:])
+	}
+	at := t0.Add(time.Second)
+	for gear, want := range map[string]string{`"3"`: ",13.8,3\n", `"N"`: ",13.8,N\n"} {
+		l.feedCar(flat(t, `{"type":"obd","rpm":3250,"gear":`+gear+`,"batt_v":13.8}`), at)
+		if got := string(l.row(flat(t, csvRaceboxJSON), at)); !strings.HasSuffix(got, want) {
+			t.Errorf("gear %s: row ends %q", gear, got[len(got)-20:])
+		}
+	}
+	// a car profile without a gear table sends none: the cell is empty
+	l.feedCar(flat(t, `{"type":"obd","rpm":3250,"batt_v":13.8}`), at)
+	if got := string(l.row(flat(t, csvRaceboxJSON), at)); !strings.HasSuffix(got, ",13.8,\n") {
+		t.Errorf("no gear: row ends %q", got[len(got)-20:])
+	}
+}
+
 func TestCSVLogRow(t *testing.T) {
 	l := newCSVLog(&CSVLogConfig{Source: "racebox", Car: "obd", CarKeys: []string{"rpm", "speed_kmh", "oil_c"}}, t.TempDir())
 	t0 := time.Unix(1_800_000_000, 0)

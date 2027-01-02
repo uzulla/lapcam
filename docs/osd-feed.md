@@ -219,7 +219,7 @@ LAN (同じブロードキャストドメイン) にあること。SD カード�
     "imagefile": { "png": "/mnt/mmcblk0p1/logo.png" },
     "imagefile2": { "gball": { "source": "racebox", "invert_lateral": true } },
     "textfile3": {
-      "template": "{{if and .racebox.ok .racebox.fix_ok}}{{printf \"%3.0f\" (mul .racebox.speed_mps 3.6)}}{{else if and .obd.ok .obd.speed_kmh}}{{printf \"%3.0f\" (mul .obd.speed_kmh 1)}}{{else}}---{{end}} km/h"
+      "template": "{{if and .obd.ok .obd.gear}}{{.obd.gear}} {{end}}{{if and .racebox.ok .racebox.fix_ok}}{{printf \"%3.0f\" (mul .racebox.speed_mps 3.6)}}{{else if and .obd.ok .obd.speed_kmh}}{{printf \"%3.0f\" (mul .obd.speed_kmh 1)}}{{else}}---{{end}} km/h"
     }
   }
 }
@@ -256,6 +256,16 @@ LAN (同じブロードキャストドメイン) にあること。SD カード�
   [lapcam-dongle](https://github.com/uzulla/lapcam-dongle) が UDP の 5006 番に流す車の値 (`obd` の source) の `speed_kmh`、
   どちらも無ければ `---`。dongle が無くてもそのまま使える (RaceBox が測位できていない間は `---` になる)。車速の細かさは車による
   (ECU に問い合わせる車では 1 km/h 刻み、1 秒に 5 回ほど)。G ボールと走行図は RaceBox の値だけを使う
+- **ギアを速度の前に出す** (`3 123 km/h`)。lapcam-dongle が回転数と車速から決めて送る `gear` (`1` `2` … か `N`。文字) を、
+  車の値が届いている間 (`.obd.ok`) だけ出す: `{{if and .obd.ok .obd.gear}}{{.obd.gear}} {{end}}`。dongle が無い時や、
+  ギア比の表を持たない車のプロファイル (`gear` を送らない) では、今までどおり速度だけになる。ギアの分だけ枠が 2 桁広く要るので、
+  付属の `prudynt-osd.json` は `textfile3` の `cols` を 10 にしてある (8 のままだと `3 123 km` で切れる)。
+  録画中のログには `car_gear` の列で入る ([下記](#録画中のログ-csv))
+  - 前からあるカードでは、`osd-feed.json` の `textfile3` のテンプレートの先頭に上の 1 つを足し、`prudynt-osd.json` の
+    `textfile3` の `cols` を 10 にする (lapcam の OSD タブでもよい)。**桁数を変えた後は osd-feed を再起動する**
+    (`/etc/init.d/S94osd-feed restart`。osd-feed は枠の桁数を起動時に prudynt から聞き、その幅で切る)
+  - 2027-01-02 に実機 (v3.0.0 + この版の osd-feed) で、UDP の 5006 番に `"gear":"3"` を送って `3  60 km/h` と出ること、
+    途切れて 1 秒で `--- km/h` に戻ることを見た。dongle と実車では未確認
 - **前からあるカードでこれを使う時は、先に `obd` の source を足す。** カードを更新しても、カードにある `osd-feed.json` は
   書き換わらない。順番は次のとおり:
   1. カードを PC に挿し (または ssh で)、`osd-feed.json` の `sources` に上の例の `obd` の行を足す
@@ -477,7 +487,8 @@ t_ms,utc,fix,sats,lat,lon,alt_m,speed_kmh,heading_deg,hacc_m,acc_x,acc_y,acc_z,g
   高度・方位・水平精度の桁が多い)。`speed_kmh` は `speed_mps` × 3.6 を小数 2 桁、`utc` はミリ秒まで (時刻が確定する前は空)
 - **車の値**: `car` を書くと、その後ろに `car_<キー>` の列が付く。値はその行の時点でいちばん新しいもの (1.5 秒より古ければ空。車が出していない値も空)。
   既定の列は `rpm` `speed_kmh` `pedal_pct` `throttle_pct` `load_pct` `boost_kpa` `map_kpa` `coolant_c` `oil_c` `intake_c` `lambda` `maf_gps`
-  `fuel_lph` `fuel_l` `batt_v` (lapcam-dongle の `type: "obd"` のメンバー)。`car_keys` で選び直せる (英数字と `_` の名前、64 個まで)
+  `fuel_lph` `fuel_l` `batt_v` `gear` (lapcam-dongle の `type: "obd"` のメンバー)。`gear` は dongle が回転数と車速から決めた今のギアで、
+  `1` `2` … か `N` (数字ではなく文字。ギア比の表を持つ車のプロファイルでだけ出る。無ければ空)。古いログとの並びを変えないよう、最後の列にしてある。`car_keys` で選び直せる (英数字と `_` の名前、64 個まで)
 - **ファイル**: 録画 1 回につき 1 本。その録画の最初の MP4 と同じフォルダ・同じ名前で、拡張子が `.csv`
   (`recordings/2026/12/31/16-14-12.csv`。名前は prudynt が録画中に置く `/run/prudynt/mp4ctl-ch*.active` の `path=` から取る)。
   1 分ごとに MP4 が替わっても CSV は続く。最初の行が届いた時に作るので、RaceBox のデータが来ていない録画には作られない。同じ名前が既にあれば `-2`、`-3` を付ける
