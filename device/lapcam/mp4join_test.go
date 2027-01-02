@@ -164,27 +164,57 @@ func TestJoinRebasesEachTrackOnTheAudioLength(t *testing.T) {
 	}
 }
 
+// the power went while a clip was written: the download keeps the length it
+// promised, every box in it is whole, and a fragment whose sample is not
+// whole is not sent (it would point into the next clip)
 func TestJoinKeepsItsLengthWhenAClipIsCutOff(t *testing.T) {
-	root := t.TempDir()
-	c1 := testClip('a', testSample{2, 0, 1024, "a1"}, testSample{1, 0, 9000, "v1"})
-	c1 = c1[:len(c1)-1] // the power went in the last sample
-	c2 := testClip('a', testSample{2, 0, 1024, "A1"}, testSample{1, 0, 9000, "V1"})
-	writeClips(t, root, map[string][]byte{"a.mp4": c1, "b.mp4": c2})
-	p, err := planJoin(root, []string{"a.mp4", "b.mp4"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.close()
-	var out bytes.Buffer
-	if err := p.write(&out); err != nil {
-		t.Fatal(err)
-	}
-	if int64(out.Len()) != p.total {
-		t.Fatalf("%d bytes written, %d promised", out.Len(), p.total)
-	}
-	_, _, got := readJoined(t, out.Bytes()) // every box is whole
-	if n := len(got); n != 4 || got[2].data != "A1" || got[2].time != 1024 {
-		t.Errorf("after the cut-off clip: %+v", got)
+	whole := testClip('a', testSample{2, 0, 1024, "a1"}, testSample{1, 0, 9000, "v1"})
+	pair := len(testMoof(1, testSample{})) + len(box("mdat", []byte("v1")))
+	next := testClip('a', testSample{2, 0, 1024, "A1"}, testSample{1, 0, 9000, "V1"})
+	for _, c := range []struct {
+		what string
+		cut  int      // bytes taken off the end of the first clip
+		want []string // the samples of the joined file
+	}{
+		{"nothing", 0, []string{"a1", "v1", "A1", "V1"}},
+		{"the last byte of a sample", 1, []string{"a1", "A1", "V1"}},
+		{"all of a sample but its header", 2, []string{"a1", "A1", "V1"}},
+		{"in the header of a sample", 5, []string{"a1", "A1", "V1"}},
+		{"a sample, its fragment whole", 10, []string{"a1", "A1", "V1"}},
+		{"in a fragment", 50, []string{"a1", "A1", "V1"}},
+		{"all of a fragment but 3 bytes", pair - 3, []string{"a1", "A1", "V1"}},
+		{"all of a fragment but its header", pair - 8, []string{"a1", "A1", "V1"}},
+	} {
+		root := t.TempDir()
+		writeClips(t, root, map[string][]byte{"a.mp4": whole[:len(whole)-c.cut], "b.mp4": next})
+		p, err := planJoin(root, []string{"a.mp4", "b.mp4"})
+		if err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		var out bytes.Buffer
+		err = p.write(&out)
+		p.close()
+		if err != nil {
+			t.Errorf("cut off %s: %v", c.what, err)
+			continue
+		}
+		if int64(out.Len()) != p.total {
+			t.Errorf("cut off %s: %d bytes written, %d promised", c.what, out.Len(), p.total)
+		}
+		_, _, got := readJoined(t, out.Bytes()) // fails on a box that is not whole
+		var data []string
+		for _, s := range got {
+			// stray bytes of a cut-off header ride at the end of the
+			// mdat before them (zeros here), where no sample points
+			data = append(data, strings.TrimRight(s.data, "\x00"))
+		}
+		if strings.Join(data, " ") != strings.Join(c.want, " ") {
+			t.Errorf("cut off %s: samples %v, want %v", c.what, data, c.want)
+		}
+		// the next clip begins where the audio that was sent ended
+		if a1 := got[len(got)-2]; a1.data != "A1" || a1.time != 1024 {
+			t.Errorf("cut off %s: the next clip's audio at %d", c.what, a1.time)
+		}
 	}
 }
 
@@ -274,6 +304,15 @@ func TestJoinSessionsFollowTheClockWhenItIsSet(t *testing.T) {
 			t.Errorf("recording %d: %+v %v\nwant %+v", i, g, g.paths, w)
 		}
 	}
+	// a clip with its own log begins a recording, also when it began the
+	// moment the clip before it was closed (Stop, then Record at once): each
+	// log stays with its recording
+	writeClips(t, root, map[string][]byte{"2027/01/02/00-29-39.csv": []byte("log")})
+	split := joinSessions(root, files, jst)
+	if len(split) != len(wants)+1 || split[3].Name != "rec-2027-01-02_00-29-39.mp4" || !split[3].Log || split[3].Clips != 1 || split[4].Name != "rec-2027-01-02_00-28-39.mp4" || split[4].Log || split[4].Clips != 1 {
+		t.Errorf("a log in the middle of a recording: %+v", split)
+	}
+	os.Remove(filepath.Join(root, "2027/01/02/00-29-39.csv"))
 	// a selection is joined in the order it was recorded, not by name: the
 	// clip under the old date comes right before the clips it continued into;
 	// the clip being written is left out, one the list does not show is first

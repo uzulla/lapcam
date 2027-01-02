@@ -24,17 +24,20 @@ description: 同じ LAN / Wi-Fi にいる lapcam のカメラから、録画 MP4
    出力先 (言われていなければ `~/Downloads/<カメラの名前>/`。カメラごとのフォルダにすると、前の出力と名前がぶつからない) とコピー先 (scratchpad の中の新しい空のフォルダ) の空きが足りることを確かめる。
    `ffmpeg` と `ffprobe` があることも見る。
 3. **コピーする。** カメラに sftp も rsync も無いので、tar を ssh に流す (`scp -O -r` でもよいが、書き込み中のファイルを
-   除けない)。**録画中だと、今書いているクリップは壊れたまま取れてしまう**ので、5 秒あけて 2 回サイズを見て、
-   変わったファイルは除く:
+   除けない)。**録画中だと、今書いているクリップは壊れたまま取れてしまう**ので、5 秒あけて 2 回サイズを見て
+   変わったファイルと、どれかのプロセスが開いているファイル (`/proc/*/fd`。prudynt の書いている MP4 と、osd-feed が
+   録画の間ずっと開いているログ。RaceBox のデータが 5 秒より長く途切れると、録画中のログでもサイズは変わらない) を除く。
+   `skip` の下に何も出なければ、除いたものは無い:
 
    ```sh
    # CAM = root@<IP>、RAW = コピー先 (新しい空のフォルダ)
    ssh -o BatchMode=yes "$CAM" 'cd /mnt/mmcblk0p1 || exit 1
    l() { find recordings -type f \( -name "*.mp4" -o -name "*.csv" \) -exec ls -l {} + | awk "{print \$5, \$NF}" | sort -k2; }
    l >/tmp/fetch.a; sleep 5; l >/tmp/fetch.b
-   grep -F -x -f /tmp/fetch.a /tmp/fetch.b | sed "s/^[0-9]* //" >/tmp/fetch.list
-   echo "skip (still being written):" >&2; grep -v -F -x -f /tmp/fetch.a /tmp/fetch.b >&2 || echo " none" >&2
-   tar -cf - -T /tmp/fetch.list; rm -f /tmp/fetch.a /tmp/fetch.b /tmp/fetch.list' | tar -xpf - -C "$RAW"
+   { echo /; for p in /proc/[0-9]*/fd/*; do readlink "$p"; done 2>/dev/null | grep -E "^/mnt/mmcblk0p1/recordings/.*\.(mp4|csv)\$" | sed "s|^/mnt/mmcblk0p1/||" | sort -u; } >/tmp/fetch.open   # "/": busybox grep -v -f with an empty file prints nothing
+   grep -F -x -f /tmp/fetch.a /tmp/fetch.b | sed "s/^[0-9]* //" | grep -v -F -x -f /tmp/fetch.open >/tmp/fetch.list
+   echo "skip (still being written):" >&2; { grep -v -F -x -f /tmp/fetch.a /tmp/fetch.b | sed "s/^[0-9]* //"; sed 1d /tmp/fetch.open; } | sort -u >&2
+   tar -cf - -T /tmp/fetch.list; rm -f /tmp/fetch.a /tmp/fetch.b /tmp/fetch.open /tmp/fetch.list' | tar -xpf - -C "$RAW"
    ```
 
    - **ファイルの更新時刻を残す** (tar はそのまま残る。`scp` なら `-p`)。結合のスクリプトが、どのファイルが同じ録画かを

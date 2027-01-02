@@ -108,6 +108,8 @@ done
 # after boot is named for the old date while the rest are in today's folder,
 # and the old date's folder collects the first clips of many recordings,
 # which the names alone would join to each other.
+# A clip whose name is not %H-%M-%S.mp4 has no start to compare: it is left
+# to the names, which never split there.
 # Otherwise (a copy that did not keep the times, or a PC in another time
 # zone than the camera) the names decide, in path order.
 awk -F'|' -v gap="$GAP" '
@@ -132,8 +134,10 @@ awk -F'|' -v gap="$GAP" '
 		for (pass = 1; pass <= 2; pass++)   # pass 2: what a loop left over
 			for (i = 1; i <= n; i++) {
 				if (done[i] || (pass == 1 && pred[i])) continue
-				new = 1
-				for (k = i; k && !done[k]; k = succ[k]) { print k, new; done[k] = 1; new = 0 }
+				# a clip whose name is no time, and the clip after one: the
+				# names decide (they are never split), as without the times
+				new = (st[i] == "" || loose) ? "" : 1
+				for (k = i; k && !done[k]; k = succ[k]) { print k, new; done[k] = 1; new = 0; loose = (st[k] == "") }
 			}
 	}' "$WORK/clips" >"$WORK/order"
 

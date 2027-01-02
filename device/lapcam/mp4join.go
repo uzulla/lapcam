@@ -131,6 +131,15 @@ func joinSessions(root string, files []recFile, tz int) []joinSession {
 	for i, f := range files {
 		start[i], named[i] = clipStart(f.Path, tz)
 	}
+	// a clip with its own log began a recording: osd-feed starts a log with
+	// the first clip of each. Nothing is joined in front of it, also when it
+	// began within the gap after the clip before (Stop, then Record at once),
+	// so that every log belongs to one recording and can be had with it.
+	begins := make([]bool, n)
+	for i, f := range files {
+		fi, err := os.Stat(logOf(filepath.Join(root, f.Path)))
+		begins[i] = err == nil && fi.Mode().IsRegular()
+	}
 	succ := make([]int, n)
 	pred := make([]int, n)
 	for i := range succ {
@@ -144,7 +153,7 @@ func joinSessions(root string, files []recFile, tz int) []joinSession {
 		}
 		best, bestD := -1, int64(0)
 		for j := 0; j < n; j++ {
-			if j == i || pred[j] >= 0 || !named[j] {
+			if j == i || pred[j] >= 0 || !named[j] || begins[j] {
 				continue
 			}
 			d := start[j] - files[i].MTime
@@ -171,9 +180,7 @@ func joinSessions(root string, files []recFile, tz int) []joinSession {
 			s.End = files[k].MTime
 		}
 		s.Clips = len(s.paths)
-		if fi, err := os.Stat(logOf(filepath.Join(root, files[head].Path))); err == nil && fi.Mode().IsRegular() {
-			s.Log = true
-		}
+		s.Log = begins[head]
 		sessions = append(sessions, s)
 	}
 	for i := n - 1; i >= 0; i-- {
@@ -409,6 +416,21 @@ func planJoin(root string, paths []string) (*joinPlan, error) {
 	return p, nil
 }
 
+// wholeSample - whether the fragment just read is followed by its sample: a
+// whole mdat within the rest bytes that are left of the clip after it
+func wholeSample(br *bufio.Reader, rest int64) bool {
+	if rest < 8 {
+		return false
+	}
+	// the fragment's own 88 bytes are still in front of the mdat's header
+	b, err := br.Peek(moofSize - 8 + 8)
+	if err != nil {
+		return false
+	}
+	b = b[moofSize-8:]
+	return string(b[4:8]) == "mdat" && int64(binary.BigEndian.Uint32(b)) >= 8 && int64(binary.BigEndian.Uint32(b)) <= rest
+}
+
 var errJoinTooLong = errors.New("the recording is longer than the 13 hours one joined file can hold")
 
 // write - the joined file, exactly p.total bytes, or an error (the caller
@@ -430,7 +452,7 @@ func (p *joinPlan) write(w io.Writer) error {
 		span := map[uint32]uint64{} // per track: the end of its last sample
 		for left > 0 {
 			if left < 8 {
-				return fmt.Errorf("%s: %d stray bytes at its end", c.name, left)
+				return fmt.Errorf("%s: %d stray bytes at its end", c.name, left) // not reached: see the mdat below
 			}
 			if _, err := io.ReadFull(br, buf[:8]); err != nil {
 				return fmt.Errorf("%s: %v", c.name, err)
@@ -439,9 +461,14 @@ func (p *joinPlan) write(w io.Writer) error {
 			typ := string(buf[4:8])
 			body := sz - 8
 			switch {
-			case sz < 8 || sz > left:
-				// cut off in the middle of a box (the power went): the rest
-				// becomes padding, so that the length stays as promised
+			case sz < 8 || sz > left || (typ == "moof" && sz == moofSize && !wholeSample(br, left-sz)):
+				// cut off in the middle of a box, or of a sample (the power
+				// went): the rest becomes padding, so that the length stays
+				// as promised. A fragment goes with its sample: sent without
+				// it, it would point into whatever comes next.
+				if left > math.MaxUint32 {
+					return fmt.Errorf("%s: %d bytes after its last whole sample", c.name, left)
+				}
 				be.PutUint32(buf, uint32(left))
 				copy(buf[4:8], "free")
 				sz, body = left, left-8
@@ -482,6 +509,14 @@ func (p *joinPlan) write(w io.Writer) error {
 				continue
 			case typ != "mdat":
 				copy(buf[4:8], "free") // nothing else belongs between the fragments
+			default:
+				// fewer bytes than a box header after this sample (cut off
+				// in the next header): they ride along at the end of this
+				// mdat, where nothing points at them
+				if rest := left - sz; rest > 0 && rest < 8 {
+					sz, body = left, left-8
+					be.PutUint32(buf, uint32(sz))
+				}
 			}
 			if _, err := bw.Write(buf[:8]); err != nil {
 				return err

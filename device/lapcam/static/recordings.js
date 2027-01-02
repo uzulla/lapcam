@@ -123,10 +123,11 @@
       const parts = s.id.replace(/\.mp4$/i, "").split("/");
       name.textContent = (parts.length > 1 ? parts.slice(0, -1).join("-") + " " : "") + parts[parts.length - 1].replace(/-/g, ":") + (s.recording ? "  ● recording" : "");
       const info = document.createElement("div"); info.className = "rec-size";
-      const end = s.end ? new Date(s.end * 1000) : null;
+      // in the camera's time zone, like the start (its name), not the phone's
+      const end = s.end ? new Date((s.end + (data.tz_offset_s || 0)) * 1000) : null;
       const pad = (n) => String(n).padStart(2, "0");
       info.textContent = s.clips
-        ? `${s.clips} clip${s.clips === 1 ? "" : "s"} · ${sizeText(s.size)}` + (end ? ` · until ${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())} ${pad(end.getHours())}:${pad(end.getMinutes())}` : "") + (s.recording ? " so far" : "")
+        ? `${s.clips} clip${s.clips === 1 ? "" : "s"} · ${sizeText(s.size)}` + (end ? ` · until ${end.getUTCFullYear()}-${pad(end.getUTCMonth() + 1)}-${pad(end.getUTCDate())} ${pad(end.getUTCHours())}:${pad(end.getUTCMinutes())}` : "") + (s.recording ? " so far" : "")
         : "no finished clip yet";
       text.append(name, info);
       row.appendChild(text);

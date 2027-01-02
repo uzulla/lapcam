@@ -182,5 +182,11 @@ n=$(secs "$T/jump-out/rec-2026-11-29_15-12-57.mp4")
 [ "$n" -eq 6 ] || fail "clock set: 3 clips of 2 s are $n s long"
 cmp -s "$J/2026/11/29/15-12-57.csv" "$T/jump-out/rec-2026-11-29_15-12-57.csv" || fail "clock set: the log is not next to its recording"
 [ ! -e "$T/jump-out/rec-2026-11-29_15-12-55.csv" ] || fail "clock set: the log went to the other recording"
+# a clip whose name is no time is still never split off, also when the
+# modification times decide for the others
+clip "$J/2027/01/02/extra.mp4"
+mkdir "$T/jump-extra"
+got=$(run "$J" "$T/jump-extra")
+[ "$got" = "3:rec-2026-11-29_15-12-55.mp4 4:rec-2026-11-29_15-12-57.mp4 " ] || fail "a name that is no time, with the times deciding: $got"
 
 echo "ok"

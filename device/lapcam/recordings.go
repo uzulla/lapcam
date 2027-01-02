@@ -195,7 +195,11 @@ func (s *server) handleRecordingsList(w http.ResponseWriter, r *http.Request) {
 	resp["root"] = root
 	resp["files"] = files
 	// the clips as recordings, each one download (mp4join.go)
-	resp["sessions"] = joinSessions(root, files, localOffset())
+	tz := localOffset()
+	resp["sessions"] = joinSessions(root, files, tz)
+	// the camera's time zone (seconds east of UTC): the page shows a
+	// recording's end in it, like the start in its name
+	resp["tz_offset_s"] = tz
 	resp["truncated"] = truncated
 	resp["free_mb"] = free
 	resp["total_mb"] = total
