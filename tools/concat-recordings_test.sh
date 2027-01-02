@@ -6,8 +6,9 @@
 # file, midnight is not a pause, a new day folder is (at a later time of day,
 # and right after midnight days later), GAP, the two ways of naming the
 # output (also for a relative clip dir and for names that collide), that a
-# log next to a clip goes along with the output, and that
-# the script does not read its own output. Skipped when ffmpeg is not installed.
+# log next to a clip goes along with the output, that
+# the script does not read its own output, and that the modification times
+# decide when they are the camera's (the clock set during a recording). Skipped when ffmpeg is not installed.
 
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -151,5 +152,35 @@ cmp -s "$L/2026/12/01/10-00-00.csv" "$T/logs-gap/rec-2026-12-01_10-00-00.csv" ||
 cmp -s "$L/2026/12/01/12-00-00.csv" "$T/logs-gap/rec-2026-12-01_10-00-00-2.csv" || fail "GAP: the second log is not <output>-2.csv"
 got=$(run "$L/2026/12/01" "$T/one-with-log.mp4" 2>/dev/null) || true
 [ -e "$T/one-with-log-1.csv" ] && [ ! -e "$T/one-with-log-2.csv" ] && [ -e "$T/one-with-log-3.csv" ] || fail "output.mp4 form: logs $(ls "$T" | grep one-with | tr '\n' ' ')"
+
+# The camera boots at an old time and its clock is set a little later: the
+# first clips of two recordings sit in the old date's folder, next to each
+# other by name. With the modification times the camera wrote (the clock when
+# each clip was closed), each goes to the recording it began; the log too.
+# With the times lost (a plain copy), the names decide as before.
+J=$T/jump
+while read -r c m; do
+	clip "$J/$c.mp4"
+	echo "$J/$c.mp4 $m" >>"$T/jump.times"
+done <<EOF
+2026/11/29/15-12-55 202701020220.44
+2027/01/02/02-20-44 202701020220.46
+2027/01/02/02-20-46 202701020220.48
+2026/11/29/15-12-57 202611291512.59
+2026/11/29/15-12-59 202701021308.30
+2027/01/02/13-08-30 202701021308.32
+EOF
+printf '# log\nt_ms,utc\n0,\n' >"$J/2026/11/29/15-12-57.csv"
+mkdir "$T/jump-names"
+got=$(run "$J" "$T/jump-names")
+[ "$got" = "3:rec-2026-11-29_15-12-55.mp4 2:rec-2027-01-02_02-20-44.mp4 1:rec-2027-01-02_13-08-30.mp4 " ] || fail "clock set, times lost: $got"
+while read -r f m; do touch -t "$m" "$f"; done <"$T/jump.times"
+mkdir "$T/jump-out"
+got=$(run "$J" "$T/jump-out")
+[ "$got" = "3:rec-2026-11-29_15-12-55.mp4 3:rec-2026-11-29_15-12-57.mp4 " ] || fail "clock set during a recording: $got"
+n=$(secs "$T/jump-out/rec-2026-11-29_15-12-57.mp4")
+[ "$n" -eq 6 ] || fail "clock set: 3 clips of 2 s are $n s long"
+cmp -s "$J/2026/11/29/15-12-57.csv" "$T/jump-out/rec-2026-11-29_15-12-57.csv" || fail "clock set: the log is not next to its recording"
+[ ! -e "$T/jump-out/rec-2026-11-29_15-12-55.csv" ] || fail "clock set: the log went to the other recording"
 
 echo "ok"
