@@ -126,23 +126,28 @@
 <section id="sheet-rec" class="sheet hidden">
   <header><div class="title">Recordings</div></header>
   <div class="sheet-body">
-    <div id="rec-player-box" class="hidden">
-      <video id="rec-player" controls playsinline preload="metadata"></video>
-      <div class="row"><span id="rec-player-title" class="help"></span><button id="rec-player-close" class="small">Close</button></div>
-    </div>
     <h2>Recorder</h2>
     <p class="help">Each tap is saved at once. The clip length applies to the next recording you start.</p>
     <div id="rec-settings" class="panel"></div>
     <p id="rec-msg" class="msg"></p>
+    <h2>Recordings, each as one file</h2>
+    <p class="help">The one-minute clips of a recording, joined while they download. Nothing is re-encoded. The clock in a name is the camera's when the recording began (an old date when it began right after power-on).</p>
+    <div id="rec-sessions"></div>
     <h2>Clips on the SD card</h2>
     <p id="rec-info" class="help">-</p>
     <div id="rec-bulk" class="bulk hidden">
       <span id="rec-bulk-info"></span>
       <button id="rec-bulk-zip">Download as zip</button>
+      <button id="rec-bulk-join">Download as one video</button>
       <button id="rec-bulk-delete" class="danger">Delete</button>
       <button id="rec-bulk-clear" class="small">Clear</button>
     </div>
     <div id="rec-list"></div>
+    <!-- last in the sheet and sticky: the player stays at the bottom edge, above the tabs, and the list does not move when Play is tapped -->
+    <div id="rec-player-box" class="hidden">
+      <video id="rec-player" controls playsinline preload="metadata"></video>
+      <div class="row"><span id="rec-player-title" class="help"></span><button id="rec-player-close" class="small">Close</button></div>
+    </div>
   </div>
 </section>
 

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -131,6 +132,39 @@ func TestMulForSpeed(t *testing.T) {
 		"--- km/h\n": {"rb": map[string]any{"ok": false, "speed_mps": 27.78}},
 	} {
 		if out, err := s.render(data); err != nil || out != want {
+			t.Errorf("got %q (%v), want %q", out, err, want)
+		}
+	}
+}
+
+// the speed box of the card's own osd-feed.json: the dongle's gear ("3", "N":
+// a string) in front of the speed, and nothing in front without a dongle or
+// with a car profile that sends no gear
+func TestCardSpeedTemplateGear(t *testing.T) {
+	b, err := os.ReadFile("../../firmware/sdcard/osd-feed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Slots map[string]SlotConfig `json:"slots"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	s, err := newSlot("textfile3", c.Slots["textfile3"], SlotGeometry{Path: "x", Cols: 10, Rows: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb := map[string]any{"ok": true, "fix_ok": true, "speed_mps": 27.78}
+	for want, data := range map[string]map[string]any{
+		"3 100 km/h\n": {"racebox": rb, "obd": map[string]any{"ok": true, "gear": "3", "speed_kmh": json.Number("98")}},
+		"N 100 km/h\n": {"racebox": rb, "obd": map[string]any{"ok": true, "gear": "N"}},
+		"100 km/h\n":   {"racebox": rb, "obd": map[string]any{"ok": true, "speed_kmh": json.Number("98")}},
+		// the dongle went quiet: its last gear is not shown
+		"100 km/h\n1":  {"racebox": rb, "obd": map[string]any{"ok": false, "gear": "3"}},
+		"4  98 km/h\n": {"racebox": map[string]any{"ok": false}, "obd": map[string]any{"ok": true, "gear": "4", "speed_kmh": json.Number("98")}},
+	} {
+		if out, err := s.render(data); err != nil || out != want[:strings.Index(want, "\n")+1] {
 			t.Errorf("got %q (%v), want %q", out, err, want)
 		}
 	}

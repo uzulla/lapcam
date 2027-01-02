@@ -39,6 +39,9 @@ description: PC に挿した lapcam の SD カード (またはコピー済み�
    - MP4 と同じ名前の `.csv` (osd-feed が書く RaceBox と車のログ。`docs/osd-feed.md` の「録画中のログ」) が隣にあれば、
      スクリプトが出力と同じ名前の `.csv` として写す (`log -> <path> (<行数> rows)` と出る)
    - 録画 1 回につき 1 本。ファイル名の時刻が前のファイルの長さ + 3 秒を超えて飛んだ所で分かれる
+   - カメラは起動直後に古い日時 (2026-11-29 15:12 など) で動くので、起動してすぐの録画は最初のファイルだけ古い日付の
+     フォルダに入る。スクリプトはファイルの更新時刻でそれを正しい録画につなぐ (`docs/recording.md`)。**更新時刻を
+     変えるコピーをはさまない** (SD カードから直接読むか、`cp -p`・tar)。出力の名前が古い日時でも、中身は今日の録画のことがある
    - 特定の日だけなら、その日のフォルダを渡す (`recordings/2026/12/20`)
    - 短い中断をまたいで 1 本にしたい時は `GAP=<秒>` (例: `GAP=600 sh tools/concat-recordings.sh ...`)
    - 録画が長いと数分かかるので、タイムアウトは長めに取る
@@ -74,5 +77,5 @@ description: PC に挿した lapcam の SD カード (またはコピー済み�
 
 - 仕組みと実測: `docs/recording.md`
 - スクリプトのテスト: `sh tools/concat-recordings_test.sh`
-- カメラから ssh で取る場合は `scp -O -r root@<camera-ip>:/mnt/mmcblk0p1/recordings <コピー先>` でコピーしてから、
-  そのフォルダを入力にする
+- カメラから LAN 越しに取る場合は `fetch-recordings` スキル (手でやるなら `scp -O -p -r root@<camera-ip>:/mnt/mmcblk0p1/recordings <コピー先>`。
+  `-p` で更新時刻を残す)

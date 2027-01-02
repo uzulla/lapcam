@@ -186,11 +186,7 @@ func (s *server) handleRecordingsList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
-	if cur, _, active := activeFile(); active {
-		for i := range files {
-			files[i].Recording = filepath.Clean(cur) == filepath.Join(root, files[i].Path)
-		}
-	}
+	markRecording(root, files)
 	free, total := diskMB(root)
 	var used int64
 	for _, f := range files {
@@ -198,6 +194,12 @@ func (s *server) handleRecordingsList(w http.ResponseWriter, r *http.Request) {
 	}
 	resp["root"] = root
 	resp["files"] = files
+	// the clips as recordings, each one download (mp4join.go)
+	tz := localOffset()
+	resp["sessions"] = joinSessions(root, files, tz)
+	// the camera's time zone (seconds east of UTC): the page shows a
+	// recording's end in it, like the start in its name
+	resp["tz_offset_s"] = tz
 	resp["truncated"] = truncated
 	resp["free_mb"] = free
 	resp["total_mb"] = total
@@ -306,6 +308,23 @@ var (
 	zipJobs = map[string]zipJob{}
 )
 
+// newZipJob - keeps a selection for its download (the zip, or the clips
+// joined: mp4join.go) and gives its id; selections older than 15 minutes go
+func newZipJob(paths []string) string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	id := hex.EncodeToString(b)
+	zipMu.Lock()
+	for k, j := range zipJobs {
+		if time.Since(j.made) > 15*time.Minute {
+			delete(zipJobs, k)
+		}
+	}
+	zipJobs[id] = zipJob{paths: paths, made: time.Now()}
+	zipMu.Unlock()
+	return id
+}
+
 func (s *server) handleZipPrepare(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Paths []string `json:"paths"`
@@ -343,17 +362,7 @@ func (s *server) handleZipPrepare(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "nothing selected"})
 		return
 	}
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	id := hex.EncodeToString(b)
-	zipMu.Lock()
-	for k, j := range zipJobs {
-		if time.Since(j.made) > 15*time.Minute {
-			delete(zipJobs, k)
-		}
-	}
-	zipJobs[id] = zipJob{paths: paths, made: time.Now()}
-	zipMu.Unlock()
+	id := newZipJob(paths)
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "files": len(paths), "bytes": total})
 }
 

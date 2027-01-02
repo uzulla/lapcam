@@ -63,7 +63,7 @@
     },
     "textfile3": {
       "background_color": "#00000080",
-      "cols": 8,
+      "cols": 10,
       "enabled": true,
       "fill_color": "#ffffffff",
       "outline_color": "#00000000",

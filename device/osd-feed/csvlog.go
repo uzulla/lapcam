@@ -29,6 +29,9 @@ import (
 var defaultCarKeys = []string{
 	"rpm", "speed_kmh", "pedal_pct", "throttle_pct", "load_pct", "boost_kpa", "map_kpa",
 	"coolant_c", "oil_c", "intake_c", "lambda", "maf_gps", "fuel_lph", "fuel_l", "batt_v",
+	// the dongle's gear ("1", "2", ... or "N": a string). Last, so that the
+	// columns before it stay where readers of older logs expect them
+	"gear",
 }
 
 const (

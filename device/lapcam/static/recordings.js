@@ -68,6 +68,8 @@
     else if (!data.files.length) info.textContent = `No clips. ${mb(data.free_mb)} free of ${mb(data.total_mb)}`;
     else info.textContent = `${data.files.length}${data.truncated ? "+" : ""} clips, ${mb(data.listed_mb)} · ${mb(data.free_mb)} free of ${mb(data.total_mb)}`;
 
+    renderSessions();
+
     // forget selections of files that are gone
     const present = new Set((data.files || []).map((f) => f.path));
     [...selected].forEach((p) => { if (!present.has(p)) selected.delete(p); });
@@ -104,6 +106,42 @@
       row.append(cb, name, size, play, dl, del);
       row.dataset.path = f.path;
       list.appendChild(row);
+    });
+  }
+
+  // --- recordings: the clips of one recording as one download ------------
+  function renderSessions() {
+    const box = $("rec-sessions");
+    box.innerHTML = "";
+    const sessions = data.sessions || [];
+    if (!sessions.length) { const p = document.createElement("p"); p.className = "help"; p.textContent = "No recordings."; box.appendChild(p); return; }
+    sessions.forEach((s) => {
+      const row = document.createElement("div"); row.className = "rec-row rec-session";
+      const text = document.createElement("div");
+      const name = document.createElement("div"); name.className = "rec-name";
+      // 2027/01/02/15-21-41.mp4 -> 2027-01-02 15:21:41
+      const parts = s.id.replace(/\.mp4$/i, "").split("/");
+      name.textContent = (parts.length > 1 ? parts.slice(0, -1).join("-") + " " : "") + parts[parts.length - 1].replace(/-/g, ":") + (s.recording ? "  ● recording" : "");
+      const info = document.createElement("div"); info.className = "rec-size";
+      // in the camera's time zone, like the start (its name), not the phone's
+      const end = s.end ? new Date((s.end + (data.tz_offset_s || 0)) * 1000) : null;
+      const pad = (n) => String(n).padStart(2, "0");
+      info.textContent = s.clips
+        ? `${s.clips} clip${s.clips === 1 ? "" : "s"} · ${sizeText(s.size)}` + (end ? ` · until ${end.getUTCFullYear()}-${pad(end.getUTCMonth() + 1)}-${pad(end.getUTCDate())} ${pad(end.getUTCHours())}:${pad(end.getUTCMinutes())}` : "") + (s.recording ? " so far" : "")
+        : "no finished clip yet";
+      text.append(name, info);
+      row.appendChild(text);
+      if (s.clips) {
+        const dl = document.createElement("a"); dl.textContent = "Save as one"; dl.className = "btnlink"; dl.download = "";
+        dl.href = `/api/recordings/joined?p=${encodeURIComponent(s.id)}`;
+        row.appendChild(dl);
+      }
+      if (s.log) {
+        const csv = document.createElement("a"); csv.textContent = "CSV"; csv.className = "btnlink"; csv.download = "";
+        csv.href = `/api/recordings/log?p=${encodeURIComponent(s.id)}`;
+        row.appendChild(csv);
+      }
+      box.appendChild(row);
     });
   }
 
@@ -159,13 +197,25 @@
     } catch (err) { setMsg(err.message, true); }
   });
 
+  // the selected clips joined to one MP4, in the order they were recorded
+  $("rec-bulk-join").addEventListener("click", async () => {
+    setMsg("Preparing the download…");
+    try {
+      const r = await api("/api/recordings/joined", { paths: [...selected] });
+      setMsg(`Downloading ${r.files} clips (${sizeText(r.bytes)}) as one video. On an iPhone it lands in the Files app.`);
+      const a = document.createElement("a");
+      a.href = `/api/recordings/joined/${r.id}`;
+      a.download = "";
+      document.body.appendChild(a); a.click(); a.remove();
+    } catch (err) { setMsg(err.message, true); }
+  });
+
   function playFile(f) {
     const v = $("rec-player");
     v.src = `/api/recordings/file?p=${encodeURIComponent(f.path)}`;
     $("rec-player-box").classList.remove("hidden");
     $("rec-player-title").textContent = f.path;
-    v.play().catch(() => {});
-    $("rec-player-box").scrollIntoView({ behavior: "smooth", block: "start" });
+    v.play().catch(() => {}); // the box sticks to the bottom of the sheet (app.css): the list stays where it is
   }
   $("rec-player-close").addEventListener("click", () => {
     const v = $("rec-player"); v.pause(); v.removeAttribute("src"); v.load();

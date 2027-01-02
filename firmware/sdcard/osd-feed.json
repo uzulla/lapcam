@@ -30,7 +30,7 @@
       "template": "MEM {{lpad 3 .mem.free_mb}}MB {{bar 12 .mem.used_pct}} {{lpad 3 .mem.used_pct}}%\nCPU {{lpad 5 .cpu.load1}} {{bar 12 .cpu.used_pct}} {{lpad 3 .cpu.used_pct}}%"
     },
     "textfile3": {
-      "template": "{{if and .racebox.ok .racebox.fix_ok}}{{printf \"%3.0f\" (mul .racebox.speed_mps 3.6)}}{{else if and .obd.ok .obd.speed_kmh}}{{printf \"%3.0f\" (mul .obd.speed_kmh 1)}}{{else}}---{{end}} km/h"
+      "template": "{{if and .obd.ok .obd.gear}}{{.obd.gear}} {{end}}{{if and .racebox.ok .racebox.fix_ok}}{{printf \"%3.0f\" (mul .racebox.speed_mps 3.6)}}{{else if and .obd.ok .obd.speed_kmh}}{{printf \"%3.0f\" (mul .obd.speed_kmh 1)}}{{else}}---{{end}} km/h"
     }
   },
   "sources": {
