@@ -140,11 +140,13 @@ a { color: var(--accent); }
 }
 
 /* recordings */
-#rec-player { width: 100%; background: #000; border-radius: 10px; aspect-ratio: 16 / 9; }
+#rec-player-box { position: sticky; bottom: 0; z-index: 4; background: var(--bg); border-top: 1px solid var(--line); margin: 8px -12px 0; padding: 8px 12px; }
+#rec-player { display: block; width: 100%; max-height: 38vh; background: #000; border-radius: 10px; aspect-ratio: 16 / 9; margin: 0 auto; }
 #rec-player-box .row { align-items: center; }
 #rec-player-box .row .help { flex: 1; margin: 0; overflow-wrap: anywhere; }
 #rec-list h3 { font-size: 13px; color: var(--muted); margin: 14px 0 6px; font-weight: 500; }
 .rec-row { display: grid; grid-template-columns: auto 1fr auto auto auto auto; gap: 8px; align-items: center; background: var(--panel); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; }
+.rec-row.rec-session { grid-template-columns: 1fr auto auto; }
 .rec-name { font-variant-numeric: tabular-nums; font-weight: 600; }
 .rec-size { color: var(--muted); font-size: 13px; }
 .rec-row button, .btnlink { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 13px; text-decoration: none; }
